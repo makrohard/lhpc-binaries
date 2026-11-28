@@ -2,7 +2,8 @@
 #   aarch64-trixie  a Raspberry Pi: Debian Trixie + the Raspberry Pi archive (RPi-only packages such as liblgpio)
 #   amd64-trixie    a PC on Debian 13: Debian only
 #   amd64-resolute  a PC on Ubuntu 26.04: Ubuntu only
-# FS_ROOT (test seam, default ""): prefixed to the container paths this file and its two entry scripts read and write.
+# FS_ROOT (test seam, default ""): prefixes only where this file is sourced from, runtime-test.sh's fragment and the
+#   RPi key + sources line; every other step reads /out and /builders as the container mounts them.
 # The container must BE that userland (CPU and codename checked here), so an artifact is never labelled with a
 # target it was not built and tested on. A PC gets no RPi archive: a runtime library only that archive has must
 # fail the runtime test, not pass it.
