@@ -2,6 +2,7 @@
 #   aarch64-trixie  a Raspberry Pi: Debian Trixie + the Raspberry Pi archive (RPi-only packages such as liblgpio)
 #   amd64-trixie    a PC on Debian 13: Debian only
 #   amd64-resolute  a PC on Ubuntu 26.04: Ubuntu only
+# FS_ROOT (test seam, default ""): prefixed to the container paths this file and its two entry scripts read and write.
 # The container must BE that userland (CPU and codename checked here), so an artifact is never labelled with a
 # target it was not built and tested on. A PC gets no RPi archive: a runtime library only that archive has must
 # fail the runtime test, not pass it.
@@ -40,8 +41,9 @@ target_stack_check() {
 # 'Raspberry Pi Archive Signing Key', fingerprint CF8A1AF5...7FA3303E), so no trust is added and no key is fetched.
 target_apt_sources() {
   [ "$TARGET" = aarch64-trixie ] || { echo "no Raspberry Pi archive for $TARGET"; return 0; }
-  install -D -m 0644 /keyrings/raspberrypi-archive.asc /usr/share/keyrings/raspberrypi-archive.asc
+  install -D -m 0644 "${FS_ROOT:-}/keyrings/raspberrypi-archive.asc" \
+    "${FS_ROOT:-}/usr/share/keyrings/raspberrypi-archive.asc"
   echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://archive.raspberrypi.com/debian trixie main" \
-    > /etc/apt/sources.list.d/raspi.list
+    > "${FS_ROOT:-}/etc/apt/sources.list.d/raspi.list"
   apt-get update -qq
 }

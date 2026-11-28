@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET_SH = ROOT / "builders" / "target.sh"
 
@@ -58,21 +60,89 @@ def test_meshtastic_is_built_for_the_pi_only(tmp_path):
         assert r.returncode == 0 and r.stdout.strip() == "reached", (stack, r.stderr)
 
 
-def test_a_pc_target_adds_no_package_archive(tmp_path):
-    for target in ("amd64-trixie", "amd64-resolute"):
-        r = _sh(tmp_path, target, "target_apt_sources")
-        assert r.returncode == 0 and r.stdout.strip() == f"no Raspberry Pi archive for {target}", r.stderr
+LHPC_REF = "0123456789abcdef0123456789abcdef01234567"
+ARCHIVE = ("deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://archive.raspberrypi.com/debian trixie "
+           "main\n")
 
 
-def test_the_raspberry_pi_archive_is_added_through_the_target_only():
-    """build.sh and runtime-test.sh both reach the archive through target_apt_sources, never on their own."""
-    owners = sorted(p.name for p in (ROOT / "builders").glob("*.sh") if "sources.list.d/raspi.list" in p.read_text())
-    assert owners == ["target.sh"]
-    for name in ("build.sh", "runtime-test.sh"):
-        text = (ROOT / "builders" / name).read_text()
-        assert "source /builders/target.sh" in text and "target_check" in text and "target_apt_sources" in text
-    build = (ROOT / "builders" / "build.sh").read_text()
-    assert build.index("target_check\n") < build.index('target_stack_check "${STACK}"\n') < build.index("apt-get")
+def _entry(tmp_path, entry, target, stack, machine, codename):
+    """builders/<entry> run as the container runs it, under a scratch FS_ROOT (its builders and keyrings this repo's),
+    with a `uname` that prints `machine`, an apt-get that records its calls, and a git that records and fails with
+    97: build.sh stops at its first git call (after the archive step), runtime-test.sh at the web stack's diagnostic
+    exit. Returns (completed process, recorded calls, FS_ROOT)."""
+    root, bin_ = tmp_path / "root", tmp_path / "bin"
+    for d in (root / "etc" / "apt" / "sources.list.d", root / "out", bin_):
+        d.mkdir(parents=True, exist_ok=True)
+    (root / "builders").symlink_to(ROOT / "builders")
+    (root / "keyrings").symlink_to(ROOT / "keyrings")
+    log = tmp_path / "calls.log"
+    for name, rc in (("apt-get", 0), ("git", 97)):
+        (bin_ / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\nexit {rc}\n')
+        (bin_ / name).chmod(0o755)
+    (bin_ / "uname").write_text(f"#!/bin/sh\necho {machine}\n")
+    (bin_ / "uname").chmod(0o755)
+    (tmp_path / "os-release").write_text(f'ID=x\nVERSION_CODENAME="{codename}"\n')
+    (root / "out" / f"{stack}.frag.json").write_text(f'{{"stack": "{stack}", "target": "{target}"}}\n')
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "FS_ROOT": str(root), "OS_RELEASE": str(tmp_path / "os-release"),
+           "TARGET": target, "STACK": stack, "LHPC_REF": LHPC_REF, "SMOKE_TEST": "false"}
+    r = subprocess.run(["bash", str(root / "builders" / entry)], env=env, capture_output=True, text=True, timeout=60)
+    return r, (log.read_text().splitlines() if log.exists() else []), root
+
+
+def _archive(root):
+    """What the archive step wrote under FS_ROOT: (the sources line, the key is there)."""
+    lst = root / "etc" / "apt" / "sources.list.d" / "raspi.list"
+    return (lst.read_text() if lst.exists() else None,
+            (root / "usr" / "share" / "keyrings" / "raspberrypi-archive.asc").exists())
+
+
+BASE = ("apt-get install -y --no-install-recommends git ca-certificates curl python3 python3-venv python3-pip xz-utils "
+        "zstd file build-essential cmake")
+CLONE = "git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git /opt/lhpc-src"
+
+
+@pytest.mark.parametrize("target, machine, codename, archive, calls", [
+    ("aarch64-trixie", "aarch64", "trixie", (ARCHIVE, True), ["apt-get update -qq", BASE, "apt-get update -qq", CLONE]),
+    ("amd64-trixie", "x86_64", "trixie", (None, False), ["apt-get update -qq", BASE, CLONE]),
+    ("amd64-resolute", "x86_64", "resolute", (None, False), ["apt-get update -qq", BASE, CLONE]),
+])
+def test_the_build_entry_checks_the_target_then_adds_the_archive_for_the_pi_only(tmp_path, target, machine, codename,
+                                                                                 archive, calls):
+    r, seen, root = _entry(tmp_path, "build.sh", target, "daemon", machine, codename)
+    assert r.returncode == 97, r.stderr                                   # stopped at the first git call
+    assert f"target: {target} ({machine}, {codename})" in r.stdout.splitlines()
+    assert seen == calls and _archive(root) == archive
+    assert (f"no Raspberry Pi archive for {target}" in r.stdout.splitlines()) is (archive[0] is None)
+
+
+@pytest.mark.parametrize("stack, target, machine, why", [
+    ("meshtastic", "amd64-trixie", "x86_64", "FAIL: meshtastic is built for aarch64-trixie only (target amd64-trixie)"),
+    ("daemon", "aarch64-trixie", "x86_64", "FAIL: target aarch64-trixie needs a aarch64 container, this one is x86_64"),
+])
+def test_the_build_entry_refuses_before_any_package_step(tmp_path, stack, target, machine, why):
+    r, seen, root = _entry(tmp_path, "build.sh", target, stack, machine, "trixie")
+    assert (r.returncode, r.stderr.strip().splitlines()[-1]) == (4, why)
+    assert seen == [] and _archive(root) == (None, False)
+
+
+@pytest.mark.parametrize("target, machine, codename, archive", [
+    ("aarch64-trixie", "aarch64", "trixie", (ARCHIVE, True)),
+    ("amd64-trixie", "x86_64", "trixie", (None, False)),
+    ("amd64-resolute", "x86_64", "resolute", (None, False)),
+])
+def test_the_runtime_test_entry_checks_the_target_then_adds_the_archive_for_the_pi_only(tmp_path, target, machine,
+                                                                                        codename, archive):
+    r, _seen, root = _entry(tmp_path, "runtime-test.sh", target, "meshtastic-web", machine, codename)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-1] == "RUNTIME-TEST: smoke skipped (diagnostic build)"
+    assert _archive(root) == archive
+
+
+def test_the_runtime_test_entry_refuses_a_container_that_is_not_the_target(tmp_path):
+    r, _seen, root = _entry(tmp_path, "runtime-test.sh", "aarch64-trixie", "meshtastic-web", "x86_64", "trixie")
+    assert (r.returncode, r.stderr.strip().splitlines()[-1]) == (
+        4, "FAIL: target aarch64-trixie needs a aarch64 container, this one is x86_64")
+    assert _archive(root) == (None, False)
 
 
 def test_a_pc_build_leaves_out_the_packages_lhpc_names_pi_only(tmp_path):

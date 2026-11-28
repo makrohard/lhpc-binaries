@@ -11,7 +11,7 @@ set -euo pipefail
 export BUILD_T0="${BUILD_T0:-$(date +%s)}"
 
 echo "==> Environment"
-source /builders/target.sh
+source "${FS_ROOT:-}/builders/target.sh"
 target_check
 target_stack_check "${STACK}"
 sed -n 's/^PRETTY_NAME=//p' /etc/os-release

@@ -4,15 +4,21 @@ Prebuilt binaries for the **long-compiling** [lhpc](https://github.com/makrohard
 stacks, so a Raspberry Pi can install them in seconds instead of compiling for hours.
 
 Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
-- `aarch64-trixie` — Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive); every stack.
-- `amd64-trixie` (Debian 13) and `amd64-resolute` (Ubuntu 26.04) — a PC; daemon and meshcom only, published to
-  `index-v3.json` only (`index.json` keeps the Pi's entry). The daemon links lgpio, which a PC build leaves out
-  (lhpc names it Pi-only), so a PC target builds meshcom only.
+
+| Target | Userland | Stacks built | Index |
+|---|---|---|---|
+| `aarch64-trixie` | Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive) | every stack | the one the `lhpc_ref` manifest names: `index.json` or `index-v3.json` |
+| `amd64-trixie` | a PC on Debian 13 | meshcom | `index-v3.json` only |
+| `amd64-resolute` | a PC on Ubuntu 26.04 | meshcom | `index-v3.json` only |
+
+A PC target refuses meshtastic and its web client. The daemon links lgpio, which a PC build leaves out (lhpc names
+it Pi-only), so a PC target builds meshcom only.
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
 - `builders/` — the per-stack build recipes (run inside the target's digest-pinned container).
-- Binaries themselves are **GitHub Release assets** (not in the git tree), described by `index.json`.
+- Binaries themselves are **GitHub Release assets** (not in the git tree), listed in `index.json`
+  (the Pi's entry per stack) and `index-v3.json` (every target's entries, newest first).
 
 ## How a binary is produced (hardened three-job pipeline)
 1. **build** — GitHub's native runner of the target's CPU (arm64 or x64), compiling inside a digest-pinned

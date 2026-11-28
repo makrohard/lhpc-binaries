@@ -9,6 +9,10 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.requires_zstd
+
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISH = ROOT / "builders" / "publish.sh"
 

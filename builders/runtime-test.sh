@@ -7,7 +7,7 @@
 set -euo pipefail
 
 STACK="${STACK:?}"
-FRAG="/out/${STACK}.frag.json"
+FRAG="${FS_ROOT:-}/out/${STACK}.frag.json"
 [ -f "$FRAG" ] || { echo "FAIL: fragment $FRAG missing" >&2; exit 2; }
 # Bind the fragment's internal stack to the trusted dispatched $STACK (audit: this job used $STACK
 # for the path but then read the fragment's own fields — a mismatched stack must fail here).
@@ -21,7 +21,7 @@ apt-get install -y --no-install-recommends \
   ca-certificates curl git zstd tar python3 file procps >/dev/null
 
 echo "==> Target userland (runtime_deps may include RPi-specific packages on the Pi target only)"
-source /builders/target.sh
+source "${FS_ROOT:-}/builders/target.sh"
 target_check
 FTARGET="$(sed -n 's/.*"target"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$FRAG" | head -1)"
 [ "$FTARGET" = "$TARGET" ] || { echo "FAIL: fragment target '$FTARGET' != dispatched '$TARGET'" >&2; exit 2; }
