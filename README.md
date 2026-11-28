@@ -6,7 +6,8 @@ stacks, so a Raspberry Pi can install them in seconds instead of compiling for h
 Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
 - `aarch64-trixie` — Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive); every stack.
 - `amd64-trixie` (Debian 13) and `amd64-resolute` (Ubuntu 26.04) — a PC; daemon and meshcom only, published to
-  `index-v3.json` only (`index.json` keeps the Pi's entry).
+  `index-v3.json` only (`index.json` keeps the Pi's entry). The daemon links lgpio, which Debian 13 does not package,
+  so `amd64-trixie` builds meshcom only.
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).

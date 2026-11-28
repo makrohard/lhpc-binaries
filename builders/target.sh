@@ -27,6 +27,15 @@ target_check() {
   echo "target: $TARGET ($machine, $codename)"
 }
 
+# The stacks a target builds. Meshtastic (meshtasticd and its web client) is the Pi's only: on a PC it needs SPI, and
+# lhpc keeps its source build there.
+target_stack_check() {
+  case "$1" in
+    meshtastic*) [ "$TARGET" = aarch64-trixie ] \
+      || { echo "FAIL: $1 is built for aarch64-trixie only (target $TARGET)" >&2; exit 4; } ;;
+  esac
+}
+
 # The Raspberry Pi archive, for the Pi target only. Its signing key is vendored in this repo (the authentic
 # 'Raspberry Pi Archive Signing Key', fingerprint CF8A1AF5...7FA3303E), so no trust is added and no key is fetched.
 target_apt_sources() {

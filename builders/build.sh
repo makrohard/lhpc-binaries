@@ -13,10 +13,7 @@ export BUILD_T0="${BUILD_T0:-$(date +%s)}"
 echo "==> Environment"
 source /builders/target.sh
 target_check
-# Meshtastic (meshtasticd and its web client) is not built for a PC: it needs SPI there, and lhpc keeps its source.
-if [[ "${STACK}" == meshtastic* && "$TARGET" != aarch64-trixie ]]; then
-  echo "FAIL: ${STACK} is built for aarch64-trixie only (target $TARGET)" >&2; exit 4
-fi
+target_stack_check "${STACK}"
 sed -n 's/^PRETTY_NAME=//p' /etc/os-release
 # `| head` under `set -o pipefail` is SIGPIPE-racy (exit 141); sed reads the whole stream.
 ldd --version 2>&1 | sed -n '1p'
@@ -79,7 +76,12 @@ stack, target = sys.argv[1], sys.argv[2]; out = []
 if target == "aarch64-trixie":
     pi_only = ()
 else:
-    from lhpc.core.platforms import PI_ONLY_PACKAGES as pi_only     # an lhpc without the table cannot build for a PC
+    try:
+        from lhpc.core.platforms import PI_ONLY_PACKAGES as pi_only
+    except ImportError:     # an lhpc without the table cannot build for a PC
+        print(f"FAIL: target {target} needs an lhpc_ref with lhpc/core/platforms.py (the Pi-only package table)",
+              file=sys.stderr)
+        sys.exit(4)
 for st in load_manifest():
     if st.id != stack:
         continue

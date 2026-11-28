@@ -15,7 +15,7 @@
 # All actions are pinned to full commit SHAs; the container is pinned by digest.
 
 name: build-binary
-run-name: "${{ inputs.stack }} @ ${{ inputs.lhpc_ref }} (${{ inputs.target }})"
+run-name: "${{ inputs.stack }} @ ${{ inputs.lhpc_ref }} (${{ inputs.target || 'aarch64-trixie' }})"
 
 on:
   workflow_dispatch:
@@ -54,7 +54,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: build-${{ github.event.inputs.stack }}-${{ github.event.inputs.target }}
+  group: build-${{ github.event.inputs.stack }}-${{ github.event.inputs.target || 'aarch64-trixie' }}
   cancel-in-progress: false
 
 env:

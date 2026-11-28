@@ -46,6 +46,18 @@ def test_the_container_must_be_the_target(tmp_path):
         assert r.returncode == 4 and why in r.stderr and "reached" not in r.stdout, (target, r.stderr)
 
 
+def test_meshtastic_is_built_for_the_pi_only(tmp_path):
+    for stack in ("meshtastic", "meshtastic-web"):
+        assert _sh(tmp_path, "aarch64-trixie", f"target_stack_check {stack}").returncode == 0
+        for target in ("amd64-trixie", "amd64-resolute"):
+            r = _sh(tmp_path, target, f"target_stack_check {stack}; echo reached")
+            assert r.returncode == 4 and "reached" not in r.stdout, (stack, target, r.stderr)
+            assert r.stderr.strip() == f"FAIL: {stack} is built for aarch64-trixie only (target {target})"
+    for stack in ("daemon", "meshcom"):
+        r = _sh(tmp_path, "amd64-trixie", f"target_stack_check {stack}; echo reached")
+        assert r.returncode == 0 and r.stdout.strip() == "reached", (stack, r.stderr)
+
+
 def test_a_pc_target_adds_no_package_archive(tmp_path):
     for target in ("amd64-trixie", "amd64-resolute"):
         r = _sh(tmp_path, target, "target_apt_sources")
@@ -59,6 +71,8 @@ def test_the_raspberry_pi_archive_is_added_through_the_target_only():
     for name in ("build.sh", "runtime-test.sh"):
         text = (ROOT / "builders" / name).read_text()
         assert "source /builders/target.sh" in text and "target_check" in text and "target_apt_sources" in text
+    build = (ROOT / "builders" / "build.sh").read_text()
+    assert build.index("target_check\n") < build.index('target_stack_check "${STACK}"\n') < build.index("apt-get")
 
 
 def test_a_pc_build_leaves_out_the_packages_lhpc_names_pi_only(tmp_path):
@@ -67,21 +81,30 @@ def test_a_pc_build_leaves_out_the_packages_lhpc_names_pi_only(tmp_path):
     m = re.search(r'pkgs="\$\("\$PY" - "\$stack" "\$TARGET" <<\'PY\'\n(.*?)\nPY\n',
                   (ROOT / "builders" / "build.sh").read_text(), re.S)
     assert m, "build.sh's declared-deps heredoc moved"
-    core = tmp_path / "lhpc" / "core"
-    core.mkdir(parents=True)
-    (tmp_path / "lhpc" / "__init__.py").write_text("")
-    (core / "__init__.py").write_text("")
-    (core / "platforms.py").write_text('PI_ONLY_PACKAGES = ("liblgpio-dev",)\n')
-    (core / "manifest.py").write_text(
-        "from types import SimpleNamespace as N\n"
-        "def load_manifest():\n"
-        "    reqs = [N(install='sudo apt install -y cmake'), N(install='sudo apt install -y liblgpio-dev'),\n"
-        "            N(install='sudo usermod -aG spi $USER')]\n"
-        "    return [N(id='daemon', components=[N(requires=reqs)])]\n")
-    def pkgs(target):
-        r = subprocess.run(["python3", "-", "daemon", target], input=m.group(1), capture_output=True, text=True,
-                           env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path)}, timeout=30)
+    for lhpc, with_table in ((tmp_path / "new", True), (tmp_path / "old", False)):
+        core = lhpc / "lhpc" / "core"
+        core.mkdir(parents=True)
+        (lhpc / "lhpc" / "__init__.py").write_text("")
+        (core / "__init__.py").write_text("")
+        if with_table:
+            (core / "platforms.py").write_text('PI_ONLY_PACKAGES = ("liblgpio-dev",)\n')
+        (core / "manifest.py").write_text(
+            "from types import SimpleNamespace as N\n"
+            "def load_manifest():\n"
+            "    reqs = [N(install='sudo apt install -y cmake'), N(install='sudo apt install -y liblgpio-dev'),\n"
+            "            N(install='sudo usermod -aG spi $USER')]\n"
+            "    return [N(id='daemon', components=[N(requires=reqs)])]\n")
+    def run(target, lhpc="new"):
+        return subprocess.run(["python3", "-", "daemon", target], input=m.group(1), capture_output=True, text=True,
+                              env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path / lhpc)}, timeout=30)
+    def pkgs(target, lhpc="new"):
+        r = run(target, lhpc)
         assert r.returncode == 0, r.stderr
         return r.stdout.split()
     assert pkgs("aarch64-trixie") == ["cmake", "liblgpio-dev"]
     assert pkgs("amd64-trixie") == pkgs("amd64-resolute") == ["cmake"]
+    # An lhpc_ref from before the platform table: the Pi builds as before, a PC fails on one line.
+    assert pkgs("aarch64-trixie", "old") == ["cmake", "liblgpio-dev"]
+    r = run("amd64-trixie", "old")
+    assert r.returncode == 4 and r.stdout == "" and r.stderr == (
+        "FAIL: target amd64-trixie needs an lhpc_ref with lhpc/core/platforms.py (the Pi-only package table)\n")
