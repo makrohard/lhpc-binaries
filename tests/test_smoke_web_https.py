@@ -5,6 +5,7 @@ the connection dialog from either client's entry button, and it judges "connecte
 text or the accessible names. The browser itself runs only in the lab smoke; these drive the
 decisions with a fake switch and page texts."""
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -86,3 +87,52 @@ NAME = "Meshtastic 1a2b"
 ])
 def test_connected_needs_the_long_name_and_connected_in_the_same_part(text, aria, shown):
     assert sw.shows_connected(NAME, text, aria) is shown
+
+
+class FakePlaywright:
+    """sync_playwright()'s context; `fail` = where the browser start breaks: "enter" (Playwright does not start),
+    "launch" (no browser), "page" (a browser but no page). `events` records the start and the cleanup order."""
+
+    def __init__(self, fail, events):
+        self.fail, self.events, self.chromium = fail, events, self
+
+    def __enter__(self):
+        self.events.append("enter")
+        if self.fail == "enter":
+            raise OSError("driver missing")
+        return self
+
+    def __exit__(self, *exc):
+        self.events.append("exit")
+        return False
+
+    def launch(self, **kw):
+        if self.fail == "launch":
+            raise OSError("no browser")
+        self.events.append("launch")
+        return self
+
+    def new_page(self, **kw):
+        raise OSError("no page")
+
+    def close(self):
+        self.events.append("close")
+
+
+@pytest.mark.parametrize("fail, events", [
+    pytest.param("enter", ["enter"], id="playwright-start"),
+    pytest.param("launch", ["enter", "exit"], id="control-launch"),               # green before the fix too
+    pytest.param("page", ["enter", "launch", "close", "exit"], id="control-page"),  # green before the fix too
+])
+def test_a_browser_that_does_not_start_is_named_and_cleaned_up(monkeypatch, fail, events):
+    """Every failure before the client opens is reported "at 'start the browser'", Playwright's own start
+    included; a browser that started is closed before Playwright stops, and only that one."""
+    seen = []
+    api = type(sys)("playwright.sync_api")
+    api.expect, api.sync_playwright = None, lambda: FakePlaywright(fail, seen)
+    monkeypatch.setitem(sys.modules, "playwright", type(sys)("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+    with pytest.raises(Exception) as info:
+        sw.run("https://127.0.0.1:1/", "127.0.0.1:1", "unused.log", 5)
+    assert str(info.value).startswith("at 'start the browser': OSError")
+    assert seen == events

@@ -15,6 +15,7 @@ Exit 0 = PASS; 10 = FAIL (any step not done before the deadline). The browser is
 Chromium (SMOKE_BROWSER, default /usr/bin/chromium); nothing is downloaded.
 """
 
+import contextlib
 import os
 import re
 import sys
@@ -73,12 +74,13 @@ def run(url, host, log_path, timeout):
     deadline = time.monotonic() + timeout
     left_ms = lambda: max(1, int((deadline - time.monotonic()) * 1000))  # noqa: E731
     step = "start the browser"
-    with sync_playwright() as p:
-        browser = None
+    with contextlib.ExitStack() as started:   # unwinds the browser first, then Playwright
         try:
+            p = started.enter_context(sync_playwright())
             browser = p.chromium.launch(
                 executable_path=os.environ.get("SMOKE_BROWSER", "/usr/bin/chromium"),
                 headless=True, args=["--ignore-certificate-errors", "--no-sandbox"])
+            started.callback(browser.close)
             page = browser.new_page(ignore_https_errors=True)
             page.set_default_timeout(left_ms())
             page.add_init_script(WELCOME_DISMISSED)
@@ -143,9 +145,6 @@ def run(url, host, log_path, timeout):
         except Exception as exc:                    # name the step: a bare locator timeout says too little
             first = str(exc).splitlines()[0] if str(exc) else ""
             raise RuntimeError(f"at '{step}': {type(exc).__name__}: {first}") from exc
-        finally:
-            if browser is not None:
-                browser.close()
 
 
 def main(argv):
