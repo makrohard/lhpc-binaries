@@ -1,0 +1,38 @@
+# Sourced by build.sh and runtime-test.sh: the build TARGET (a dispatch input) and the userland it means.
+#   aarch64-trixie  a Raspberry Pi: Debian Trixie + the Raspberry Pi archive (RPi-only packages such as liblgpio)
+#   amd64-trixie    a PC on Debian 13: Debian only
+#   amd64-resolute  a PC on Ubuntu 26.04: Ubuntu only
+# The container must BE that userland (CPU and codename checked here), so an artifact is never labelled with a
+# target it was not built and tested on. A PC gets no RPi archive: a runtime library only that archive has must
+# fail the runtime test, not pass it.
+TARGET="${TARGET:-aarch64-trixie}"
+case "$TARGET" in
+  aarch64-trixie|amd64-trixie|amd64-resolute) ;;
+  *) echo "FAIL: unknown target '$TARGET' (aarch64-trixie, amd64-trixie, amd64-resolute)" >&2; exit 4 ;;
+esac
+TARGET_ARCH="${TARGET%%-*}"
+TARGET_OS="${TARGET#*-}"
+export TARGET TARGET_ARCH TARGET_OS
+
+target_check() {
+  local machine codename
+  machine="$(uname -m)"
+  codename="$(sed -n 's/^VERSION_CODENAME=//p' "${OS_RELEASE:-/etc/os-release}" | tr -d '"')"  # OS_RELEASE: test seam
+  case "$TARGET_ARCH:$machine" in
+    aarch64:aarch64|amd64:x86_64) ;;
+    *) echo "FAIL: target $TARGET needs a ${TARGET_ARCH} container, this one is $machine" >&2; exit 4 ;;
+  esac
+  [ "$codename" = "$TARGET_OS" ] \
+    || { echo "FAIL: target $TARGET needs a $TARGET_OS userland, this one is '${codename:-unknown}'" >&2; exit 4; }
+  echo "target: $TARGET ($machine, $codename)"
+}
+
+# The Raspberry Pi archive, for the Pi target only. Its signing key is vendored in this repo (the authentic
+# 'Raspberry Pi Archive Signing Key', fingerprint CF8A1AF5...7FA3303E), so no trust is added and no key is fetched.
+target_apt_sources() {
+  [ "$TARGET" = aarch64-trixie ] || { echo "no Raspberry Pi archive for $TARGET"; return 0; }
+  install -D -m 0644 /keyrings/raspberrypi-archive.asc /usr/share/keyrings/raspberrypi-archive.asc
+  echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://archive.raspberrypi.com/debian trixie main" \
+    > /etc/apt/sources.list.d/raspi.list
+  apt-get update -qq
+}

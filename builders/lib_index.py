@@ -38,6 +38,10 @@ _FIELDS = {
     "extract_to": str,
 }
 _SMOKE_PASSED = {"mode": "mandatory", "result": "passed"}
+# The build targets (builders/target.sh) and the os each one names. index.json holds ONE entry per stack, the Pi's:
+# an entry for another target lives in index-v3.json only, where a stack's history keeps one per composition.
+TARGETS = {"aarch64-trixie": "trixie", "amd64-trixie": "trixie", "amd64-resolute": "resolute"}
+V2_TARGETS = ("aarch64-trixie",)
 
 # Per-stack top-level path prefixes an artifact may contain. An artifact must not carry files
 # outside its OWN stack's trees, or it could overwrite another stack's source/scripts/binaries in
@@ -66,8 +70,8 @@ def path_allowed(name, isdir, stack):
     return False
 
 
-def validate_entry(sid, e):
-    """Return an error string, or "" when the entry is publishable.
+def validate_entry(sid, e, targets=V2_TARGETS):
+    """Return an error string, or "" when the entry is publishable for an index that holds `targets`.
 
     `sid` is the stack id the entry is filed under — the content-addressed filename is derived
     from it, so an entry can never be filed under the wrong stack.
@@ -90,8 +94,8 @@ def validate_entry(sid, e):
         return f"entry {sid!r}: filename is not the content-addressed form"
     if e["size"] <= 0:
         return f"entry {sid!r}: invalid size"
-    if e["target"] != "aarch64-trixie" or e["extract_to"] != "runtime-root":
-        return f"entry {sid!r}: unexpected target/extract_to"
+    if e["target"] not in targets or e["os"] != TARGETS[e["target"]] or e["extract_to"] != "runtime-root":
+        return f"entry {sid!r}: unexpected target/os/extract_to"
     if not e["url"].startswith("https://"):
         return f"entry {sid!r}: non-HTTPS url"
     if not e["url"].endswith("/" + e["filename"]):
@@ -161,7 +165,7 @@ def validate_entry_v3(sid, e):
         return f"entry {sid!r} is not an object"
     extra = _WEB_FIELDS if sid == WEB_STACK else {}
     err = validate_entry(sid, {k: v for k, v in e.items()
-                               if k not in _V3_FIELDS and k not in _V3_OPTIONAL and k not in extra})
+                               if k not in _V3_FIELDS and k not in _V3_OPTIONAL and k not in extra}, tuple(TARGETS))
     if err:
         return err
     if "build_run" in e and not (isinstance(e["build_run"], str)

@@ -41,6 +41,12 @@ def test_entry_rejections():
         assert msg in validate_entry("daemon", _entry(**{field: value})), field
 
 
+def test_index_json_holds_the_pi_entry_only():
+    """index.json keeps one entry per stack: another target's entry would replace the Pi's (index-v3 keeps both)."""
+    assert "unexpected target" in validate_entry("daemon", _entry(target="amd64-trixie"))
+    assert "unexpected target" in validate_entry("daemon", _entry(os="resolute"))     # the os the target names
+
+
 def test_entry_cannot_be_filed_under_the_wrong_stack():
     assert "content-addressed" in validate_entry("meshcom", _entry("daemon"))
 

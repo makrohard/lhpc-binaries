@@ -23,6 +23,8 @@ EXPECTED_STACK="${EXPECTED_STACK:?}"
 EXPECTED_BUILDER_COMMIT="${EXPECTED_BUILDER_COMMIT:?}"
 EXPECTED_LHPC_COMMIT="${EXPECTED_LHPC_COMMIT:?}"
 EXPECTED_CONTAINER_DIGEST="${EXPECTED_CONTAINER_DIGEST:?}"
+# The dispatched build target (unset: the Pi's, the only one before targets were an input).
+EXPECTED_TARGET="${EXPECTED_TARGET:-aarch64-trixie}"
 SOURCE_COMMIT="${SOURCE_COMMIT:-}"
 # A meshtastic-web build of a pinned upstream commit is a diagnostic: never published (refused before
 # anything is fetched; the workflow does not even run this job for it). Either sign refuses it: the
@@ -95,7 +97,7 @@ sys.path.insert(0, os.environ["BUILDERS_DIR"])
 from lib_index import index_name
 print(index_name(*sys.argv[1:]) or "")' "$INDEX_URL" "$REPO" "$REL")"
 [ -n "$INDEX_NAME" ] || { echo "FAIL: the manifest's index_url $INDEX_URL is not an index of release $REL" >&2; exit 4; }
-export EXPECTED_STACK EXPECTED_BUILDER_COMMIT EXPECTED_LHPC_COMMIT EXPECTED_CONTAINER_DIGEST \
+export EXPECTED_STACK EXPECTED_BUILDER_COMMIT EXPECTED_LHPC_COMMIT EXPECTED_CONTAINER_DIGEST EXPECTED_TARGET \
        EXPECTED_BUILT_FROM EXPECTED_COMPONENTS INDEX_NAME RECORDING
 echo "expected: stack=${EXPECTED_STACK} built_from=${EXPECTED_BUILT_FROM} components=${EXPECTED_COMPONENTS} index=${INDEX_NAME}"
 
@@ -103,7 +105,7 @@ echo "==> Validate the fragment + artifact (nothing from the build job is truste
 python3 - "$FRAG" "$OUT" <<'PY'
 import hashlib, json, os, subprocess, sys, tarfile
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
-from lib_index import SIDECAR, inputs_map, path_allowed, validate_entry   # THE one validator
+from lib_index import SIDECAR, TARGETS, V2_TARGETS, inputs_map, path_allowed, validate_entry   # THE one validator
 
 frag_path, out = sys.argv[1], sys.argv[2]
 d = json.load(open(frag_path))
@@ -117,6 +119,7 @@ if d["stack"] != EXP_STACK:
 _binds = {"builder_commit": os.environ["EXPECTED_BUILDER_COMMIT"],
           "lhpc_commit": os.environ["EXPECTED_LHPC_COMMIT"],
           "container_digest": os.environ["EXPECTED_CONTAINER_DIGEST"],
+          "target": os.environ["EXPECTED_TARGET"],
           "built_from": os.environ["EXPECTED_BUILT_FROM"]}
 for k, v in _binds.items():
     if str(d.get(k)) != v:
@@ -129,7 +132,8 @@ if d.get("components") != json.loads(os.environ["EXPECTED_COMPONENTS"]):
 # implementation (two similar validators drift, and the weaker one decides; audit finding).
 probe = {k: v for k, v in d.items() if k not in ("stack", "channel", "web_version")}
 probe["url"] = "https://example.invalid/" + str(d.get("filename", ""))
-err = validate_entry(d["stack"], probe)
+# index.json holds the Pi's entry only; index-v3.json every target's.
+err = validate_entry(d["stack"], probe, tuple(TARGETS) if os.environ["INDEX_NAME"] == "index-v3.json" else V2_TARGETS)
 if err:
     sys.exit("FAIL: " + err)
 

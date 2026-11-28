@@ -60,7 +60,8 @@ def _validate(tmp_path, tail, **art):
     (out / "daemon.frag.json").write_text(json.dumps(frag))
     env = {"PATH": os.environ["PATH"], "BUILDERS_DIR": str(ROOT / "builders"), "EXPECTED_STACK": "daemon",
            "EXPECTED_BUILDER_COMMIT": "d" * 40, "EXPECTED_LHPC_COMMIT": "c" * 40,
-           "EXPECTED_CONTAINER_DIGEST": "debian@sha256:" + "e" * 64, "EXPECTED_BUILT_FROM": "f" * 40,
+           "EXPECTED_CONTAINER_DIGEST": "debian@sha256:" + "e" * 64, "EXPECTED_TARGET": "aarch64-trixie",
+           "EXPECTED_BUILT_FROM": "f" * 40,
            "EXPECTED_COMPONENTS": json.dumps(comps), "INDEX_NAME": "index.json", "RECORDING": "[]"}
     return subprocess.run(["python3", "-", str(out / "daemon.frag.json"), str(out)], input=_validator(),
                           env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60)

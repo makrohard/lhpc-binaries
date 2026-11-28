@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CLEAN-RUNTIME test stage (A6). Runs in a FRESH digest-pinned Trixie container WITHOUT any
+# CLEAN-RUNTIME test stage (A6). Runs in a FRESH digest-pinned container of the TARGET WITHOUT any
 # build toolchain. Proves the artifact runs with ONLY the declared runtime_deps installed —
 # the build container is full of compilers and -dev packages and proves nothing about a Pi.
 #
@@ -20,11 +20,13 @@ apt-get update -qq
 apt-get install -y --no-install-recommends \
   ca-certificates curl git zstd tar python3 file procps >/dev/null
 
-echo "==> Raspberry Pi archive (runtime_deps may include RPi-specific packages)"
-install -D -m 0644 /keyrings/raspberrypi-archive.asc /usr/share/keyrings/raspberrypi-archive.asc
-echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://archive.raspberrypi.com/debian trixie main" \
-  > /etc/apt/sources.list.d/raspi.list
-apt-get update -qq
+echo "==> Target userland (runtime_deps may include RPi-specific packages on the Pi target only)"
+source /builders/target.sh
+target_check
+FTARGET="$(sed -n 's/.*"target"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$FRAG" | head -1)"
+[ "$FTARGET" = "$TARGET" ] || { echo "FAIL: fragment target '$FTARGET' != dispatched '$TARGET'" >&2; exit 2; }
+# A PC has no RPi archive: a runtime library only that archive ships must fail here, as it would on the PC.
+target_apt_sources
 
 if [ "$STACK" = "meshtastic-web" ]; then
   # A browser client, no ELF: its gate is the lab smoke against the meshtasticd it pairs with.

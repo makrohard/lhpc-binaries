@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs INSIDE the digest-pinned debian:trixie aarch64 container. Sets up the build environment,
+# Runs INSIDE the digest-pinned container of the build TARGET (target.sh). Sets up the build environment,
 # installs lhpc (pure Python — no compile), then dispatches to the per-stack builder.
 #
 # SECURITY: this stage executes UNTRUSTED upstream build systems. The container therefore sees
@@ -11,7 +11,12 @@ set -euo pipefail
 export BUILD_T0="${BUILD_T0:-$(date +%s)}"
 
 echo "==> Environment"
-uname -m
+source /builders/target.sh
+target_check
+# Meshtastic (meshtasticd and its web client) is not built for a PC: it needs SPI there, and lhpc keeps its source.
+if [[ "${STACK}" == meshtastic* && "$TARGET" != aarch64-trixie ]]; then
+  echo "FAIL: ${STACK} is built for aarch64-trixie only (target $TARGET)" >&2; exit 4
+fi
 sed -n 's/^PRETTY_NAME=//p' /etc/os-release
 # `| head` under `set -o pipefail` is SIGPIPE-racy (exit 141); sed reads the whole stream.
 ldd --version 2>&1 | sed -n '1p'
@@ -28,15 +33,10 @@ apt-get install -y --no-install-recommends \
 # daemon stack; installed system-wide by bootstrap-deps' merged transaction) — meshtastic's own
 # `require` list does NOT include gcc, so a per-stack build must provide the base toolchain here.
 
-echo "==> Raspberry Pi archive (match the Pi's userland: Debian Trixie + archive.raspberrypi.com)"
-# The target is Raspberry Pi OS = Debian + the RPi archive, which ships RPi-specific packages
-# (e.g. liblgpio-dev, used by RadioLib's Pi HAL) that vanilla debian:trixie lacks. The signing key
-# is vendored in this repo (the authentic 'Raspberry Pi Archive Signing Key', fingerprint
-# CF8A1AF5...7FA3303E) so we add no trust and fetch no keys at build time.
-install -D -m 0644 /keyrings/raspberrypi-archive.asc /usr/share/keyrings/raspberrypi-archive.asc
-echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://archive.raspberrypi.com/debian trixie main" \
-  > /etc/apt/sources.list.d/raspi.list
-apt-get update -qq
+echo "==> Raspberry Pi archive (the Pi's userland: Debian Trixie + archive.raspberrypi.com; the Pi target only)"
+# Raspberry Pi OS = Debian + the RPi archive, which ships RPi-specific packages (e.g. liblgpio-dev, used by
+# RadioLib's Pi HAL) that vanilla debian:trixie lacks. A PC target builds against its own distribution only.
+target_apt_sources
 
 echo "==> Install lhpc — EXACT ref resolution, no fallback (${LHPC_REF:-main})"
 # PUBLISHING builds (smoke gate armed) require an IMMUTABLE recipe: a full 40-hex
@@ -68,13 +68,18 @@ export PY="/opt/lhpcvenv/bin/python"
 echo "lhpc: $($LHPC --version)"
 
 # Install exactly the apt packages lhpc DECLARES for this stack (build + runtime -dev libs),
-# extracted from the manifest so the builder never drifts from lhpc's own dependency list.
+# extracted from the manifest so the builder never drifts from lhpc's own dependency list. Off the Pi target the
+# packages lhpc's platform table names Pi-only are left out, as lhpc's own bootstrap does on a PC.
 install_declared_deps() {
   local stack="$1" pkgs
-  pkgs="$("$PY" - "$stack" <<'PY'
+  pkgs="$("$PY" - "$stack" "$TARGET" <<'PY'
 import sys
 from lhpc.core.manifest import load_manifest
-stack = sys.argv[1]; out = []
+stack, target = sys.argv[1], sys.argv[2]; out = []
+if target == "aarch64-trixie":
+    pi_only = ()
+else:
+    from lhpc.core.platforms import PI_ONLY_PACKAGES as pi_only     # an lhpc without the table cannot build for a PC
 for st in load_manifest():
     if st.id != stack:
         continue
@@ -84,7 +89,7 @@ for st in load_manifest():
             if "apt" in ins and "install" in ins:
                 toks = ins.split()
                 for t in toks[toks.index("install") + 1:]:
-                    if not t.startswith("-"):
+                    if not t.startswith("-") and t not in pi_only:
                         out.append(t)
 print(" ".join(dict.fromkeys(out)))
 PY
@@ -96,7 +101,7 @@ PY
 echo "==> Dispatch: stack=${STACK} source_commit=${SOURCE_COMMIT:-<manifest pin>}"
 case "${STACK}" in
   plumbing-check)
-    echo "PLUMBING OK — arm64 + Trixie + lhpc installed. No stack built."
+    echo "PLUMBING OK — $TARGET + lhpc installed. No stack built."
     ;;
   meshtastic-web)
     # The client is fetched or built with upstream's own Node recipe; lhpc declares no apt

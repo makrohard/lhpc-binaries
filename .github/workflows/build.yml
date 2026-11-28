@@ -15,7 +15,7 @@
 # All actions are pinned to full commit SHAs; the container is pinned by digest.
 
 name: build-binary
-run-name: "${{ inputs.stack }} @ ${{ inputs.lhpc_ref }}"
+run-name: "${{ inputs.stack }} @ ${{ inputs.lhpc_ref }} (${{ inputs.target }})"
 
 on:
   workflow_dispatch:
@@ -44,19 +44,29 @@ on:
         default: dev
         type: choice
         options: [dev, stable]
+      target:
+        description: "Build target (builders/target.sh): a Pi on Trixie, or a PC on Debian 13 / Ubuntu 26.04 (daemon, meshcom)"
+        required: false
+        default: aarch64-trixie
+        type: choice
+        options: [aarch64-trixie, amd64-trixie, amd64-resolute]
 
 permissions: {}
 
 concurrency:
-  group: build-${{ github.event.inputs.stack }}
+  group: build-${{ github.event.inputs.stack }}-${{ github.event.inputs.target }}
   cancel-in-progress: false
 
 env:
-  CONTAINER_IMAGE: debian@sha256:34cd9e9fd437c0a095ec39cb2e73422c9f30821b0d0848ed74fd0d43bae4d958  # debian:trixie (linux/arm64 manifest list)
+  # One digest-pinned multi-arch image index per distribution; the runner's architecture is pulled from it.
+  # debian@sha256:34cd9e9f… = debian:trixie, ubuntu@sha256:d66b366d… = ubuntu:26.04 (OCI index: linux/arm64 + linux/amd64).
+  CONTAINER_IMAGE: ${{ github.event.inputs.target == 'amd64-resolute' && 'ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db' || 'debian@sha256:34cd9e9fd437c0a095ec39cb2e73422c9f30821b0d0848ed74fd0d43bae4d958' }}
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
+    # build, runtime-test and source-check run the target's code on its own CPU (no emulation); publish runs nothing
+    # from the artifact and stays where it was. No target given: the Pi's, as before the input existed.
+    runs-on: ${{ startsWith(github.event.inputs.target, 'amd64-') && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     # Bounded on purpose: a caller waiting on this run needs a time after which the run is
     # over rather than merely unresponsive. Untrusted upstream build systems run here.
     timeout-minutes: 120
@@ -68,7 +78,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build in Debian Trixie (aarch64) — untrusted code, no credentials in reach
+      - name: Build in the target's container — untrusted code, no credentials in reach
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
@@ -78,6 +88,7 @@ jobs:
             -e LHPC_REF="${{ github.event.inputs.lhpc_ref }}" \
             -e SMOKE_TEST="${{ github.event.inputs.smoke_test }}" \
             -e WEB_CHANNEL="${{ github.event.inputs.channel }}" \
+            -e TARGET="${{ github.event.inputs.target }}" \
             -e BUILDER_COMMIT="${{ github.sha }}" \
             -e CONTAINER_DIGEST="${CONTAINER_IMAGE}" \
             -e GITHUB_RUN_ID="${{ github.run_id }}" \
@@ -109,7 +120,7 @@ jobs:
   runtime-test:
     needs: build
     if: github.event.inputs.stack != 'plumbing-check'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ startsWith(github.event.inputs.target, 'amd64-') && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -131,6 +142,7 @@ jobs:
           docker run --rm \
             -e STACK="${{ github.event.inputs.stack }}" \
             -e SMOKE_TEST="${{ github.event.inputs.smoke_test }}" \
+            -e TARGET="${{ github.event.inputs.target }}" \
             -e INDEX_V3_URL="https://github.com/${{ github.repository }}/releases/download/binaries/index-v3.json" \
             -v "$PWD/builders:/builders:ro" \
             -v "$PWD/keyrings:/keyrings:ro" \
@@ -142,7 +154,7 @@ jobs:
     # OFFLINE in the build image and boot the artifact's firmware on the result. Other stacks: no-op.
     needs: build
     if: github.event.inputs.stack != 'plumbing-check'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ startsWith(github.event.inputs.target, 'amd64-') && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -206,6 +218,7 @@ jobs:
           EXPECTED_BUILDER_COMMIT: ${{ github.sha }}
           EXPECTED_LHPC_COMMIT: ${{ github.event.inputs.lhpc_ref }}
           EXPECTED_CONTAINER_DIGEST: ${{ env.CONTAINER_IMAGE }}
+          EXPECTED_TARGET: ${{ github.event.inputs.target }}
           SOURCE_COMMIT: ${{ github.event.inputs.source_commit }}
           EXPECTED_CHANNEL: ${{ github.event.inputs.channel }}
         run: bash builders/publish.sh out

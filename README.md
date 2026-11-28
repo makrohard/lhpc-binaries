@@ -3,26 +3,29 @@
 Prebuilt binaries for the **long-compiling** [lhpc](https://github.com/makrohard/loraham-pi-control)
 stacks, so a Raspberry Pi can install them in seconds instead of compiling for hours.
 
-Target: **aarch64 / Debian 13 (Trixie) / glibc 2.41** (Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5).
+Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
+- `aarch64-trixie` — Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive); every stack.
+- `amd64-trixie` (Debian 13) and `amd64-resolute` (Ubuntu 26.04) — a PC; daemon and meshcom only, published to
+  `index-v3.json` only (`index.json` keeps the Pi's entry).
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
-- `builders/` — the per-stack build recipes (run inside a `debian:trixie` aarch64 container).
+- `builders/` — the per-stack build recipes (run inside the target's digest-pinned container).
 - Binaries themselves are **GitHub Release assets** (not in the git tree), described by `index.json`.
 
 ## How a binary is produced (hardened three-job pipeline)
-1. **build** — GitHub's native **arm64** runner, compiling inside a digest-pinned
-   **`debian:trixie`** container. The container executes UNTRUSTED upstream build systems, so it
+1. **build** — GitHub's native runner of the target's CPU (arm64 or x64), compiling inside a digest-pinned
+   **`debian:trixie`** or **`ubuntu:26.04`** container. The container executes UNTRUSTED upstream build systems, so it
    sees only read-only builder scripts and a separate output directory — **no git checkout, no
    credentials** (the job runs `contents: read` with a credential-free checkout). It installs
    lhpc (pure Python) at an EXACTLY resolved ref (no fallback — a typo fails the build) and
    drives lhpc's own build recipe at the chosen `source_commit`. A mandatory smoke test gates
    the artifact (`smoke_test=false` produces a build-only diagnostic that can never be
    published). Result leaves as a workflow artifact.
-2. **runtime-test** — a FRESH Trixie container withOUT any build toolchain installs ONLY the
-   declared `runtime_deps`, extracts the tarball into a clean root, checks the full ELF
-   dependency closure, and runs the SAME smoke test again — proving the artifact runs on a
-   clean Pi, not just in the build environment.
+2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
+   build toolchain installs ONLY the declared `runtime_deps`, extracts the tarball into a clean root,
+   checks the full ELF dependency closure, and runs the SAME smoke test again — proving the artifact
+   runs on a clean box of the target, not just in the build environment.
 3. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
    concurrency group. It re-validates and RE-HASHES everything (never executing anything from
    the artifact), uploads the **content-addressed** asset `<stack>-<sha256>.tar.zst` (immutable,

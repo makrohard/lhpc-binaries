@@ -284,6 +284,13 @@ def test_a_publish_without_its_run_stops_before_anything_is_fetched_or_uploaded(
         assert not (tmp_path / "calls").exists(), (tmp_path / "calls").read_text()
 
 
+def test_a_pc_target_lives_in_index_v3_with_its_own_os():
+    for target, os_, ok in (("amd64-trixie", "trixie", True), ("amd64-resolute", "resolute", True),
+                            ("amd64-resolute", "trixie", False), ("x86_64-trixie", "trixie", False)):
+        e = dict(_entry(1, sid="meshcom"), target=target, os=os_)
+        assert (validate_entry_v3("meshcom", e) == "") is ok, (target, os_)
+
+
 def test_build_run_is_optional_and_checked_when_present():
     legacy = _entry(1)
     assert "build_run" not in legacy and validate_entry_v3("meshtastic", legacy) == ""
