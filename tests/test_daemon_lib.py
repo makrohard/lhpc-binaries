@@ -296,3 +296,67 @@ def test_an_artifact_without_the_library_has_nothing_to_load(tmp_path):
     (tmp_path / "rt").mkdir()
     out = _run(f'dlopen_check "{tmp_path / "rt"}"', sources=(POLICY,))
     assert out.returncode == 0 and out.stdout == ""
+
+
+# ---- the Pi daemon links lgpio (pi_daemon_lgpio_check, called by builders/runtime-test.sh) ----
+
+LGPIO_LINE = "\tliblgpio.so.1 => /lib/aarch64-linux-gnu/liblgpio.so.1 (0x0000ffff8a1b0000)\n"
+LIBC_LINE = "\tlibc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x0000ffff8a000000)\n"
+
+
+def _lgpio_check(tmp_path, stack, target, ldd_out, with_binary=True):
+    """pi_daemon_lgpio_check over an artifact root, with a fake ldd that prints `ldd_out` and leaves a marker."""
+    root = tmp_path / "rt"
+    binary = root / "src" / "loraham-daemon" / "loraham_daemon" / "loraham_daemon"
+    binary.parent.mkdir(parents=True)
+    if with_binary:
+        binary.write_bytes(b"\x7fELF")
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (tmp_path / "ldd-out.txt").write_text(ldd_out)
+    (fake / "ldd").write_text(f'#!/bin/sh\n: > "{tmp_path}/ldd-called"\ncat "{tmp_path}/ldd-out.txt"\n')
+    (fake / "ldd").chmod(0o755)
+    out = _run(f'pi_daemon_lgpio_check "{stack}" "{target}" "{root}"', sources=(POLICY,),
+               env_extra={"PATH": f"{fake}:{os.environ['PATH']}"})
+    return out, (tmp_path / "ldd-called").exists()
+
+
+def test_a_pi_daemon_that_links_lgpio_passes(tmp_path):
+    out, called = _lgpio_check(tmp_path, "daemon", "aarch64-trixie", LIBC_LINE + LGPIO_LINE)
+    assert out.returncode == 0, out.stderr
+    assert called
+    assert out.stdout == "lgpio: the Pi daemon links liblgpio.so.1\n"
+
+
+@pytest.mark.parametrize("ldd_out", [LIBC_LINE, LIBC_LINE + "\tliblgpio.so.1 => not found\n"])
+def test_a_pi_daemon_without_lgpio_never_publishes(tmp_path, ldd_out):
+    out, called = _lgpio_check(tmp_path, "daemon", "aarch64-trixie", ldd_out)
+    assert called
+    assert out.returncode == 3
+    assert "FAIL: the Pi daemon was built without lgpio (it does not link liblgpio.so.1)" in out.stderr
+
+
+def test_a_pi_daemon_artifact_without_its_binary_fails(tmp_path):
+    out, _ = _lgpio_check(tmp_path, "daemon", "aarch64-trixie", LGPIO_LINE, with_binary=False)
+    assert out.returncode == 3
+    assert "FAIL: no loraham_daemon in the daemon artifact" in out.stderr
+
+
+@pytest.mark.parametrize("stack, target", [("daemon", "amd64-trixie"), ("daemon", "amd64-resolute"),
+                                           ("meshcom", "aarch64-trixie")])
+def test_no_lgpio_is_asked_of_a_pc_daemon_or_another_stack(tmp_path, stack, target):
+    out, called = _lgpio_check(tmp_path, stack, target, LIBC_LINE)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout == "" and not called
+
+
+def test_the_runtime_test_checks_lgpio_before_any_smoke_exit():
+    """runtime-test.sh calls the check on every daemon run, diagnostic ones included: after the dlopen check and
+    before the SMOKE_TEST=false exit."""
+    lines = (LIB.parent / "runtime-test.sh").read_text().splitlines()
+    call = 'pi_daemon_lgpio_check "$STACK" "$TARGET" "$ROOT"'
+    assert lines.count(call) == 1, "runtime-test.sh does not call pi_daemon_lgpio_check once"
+    dlopen = lines.index('dlopen_check "$ROOT"')
+    smoke_exit = next(i for i, ln in enumerate(lines) if ln.startswith('if [ "${SMOKE_TEST:-true}" = "false" ]')
+                      and i > dlopen)
+    assert dlopen < lines.index(call) < smoke_exit

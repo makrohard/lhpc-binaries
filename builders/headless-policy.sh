@@ -47,3 +47,17 @@ dlopen_check() {  # dlopen_check <root>
     echo "dlopen: ${so#"$1"/} loads"
   done < <(find "$1" -type f -path '*/loraham_daemon/lib/libloraham-ch341.so')
 }
+
+# The Pi's daemon drives the SPI boards through lgpio. Where the build found no <lgpio.h>, the daemon's build.sh
+# makes a daemon for the USB sticks only, which refuses every Pi board at start: such an aarch64-trixie daemon must
+# never publish. ldd (the clean image has no binutils): the binary resolves liblgpio.so.1 only when it links it.
+pi_daemon_lgpio_check() {  # pi_daemon_lgpio_check <stack> <target> <root>
+  [ "$1" = daemon ] && [ "$2" = aarch64-trixie ] || return 0
+  local bin out
+  bin="$(find "$3" -type f -path '*/loraham_daemon/loraham_daemon' | head -1)"
+  [ -n "$bin" ] || { echo "FAIL: no loraham_daemon in the daemon artifact" >&2; exit 3; }
+  out="$(ldd "$bin" 2>/dev/null || true)"
+  grep -qE '^[[:space:]]*liblgpio\.so\.1 => /' <<<"$out" \
+    || { echo "FAIL: the Pi daemon was built without lgpio (it does not link liblgpio.so.1)" >&2; exit 3; }
+  echo "lgpio: the Pi daemon links liblgpio.so.1"
+}

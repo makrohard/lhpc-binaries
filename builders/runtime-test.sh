@@ -108,6 +108,7 @@ echo "runtime_deps closure: complete"
 
 # A dlopen()ed library (the daemon's Meshstick lib/) must load with only runtime_deps installed.
 dlopen_check "$ROOT"
+pi_daemon_lgpio_check "$STACK" "$TARGET" "$ROOT"
 
 if [ "${SMOKE_TEST:-true}" = "false" ]; then
   echo "RUNTIME-TEST: extraction + ELF closure OK; smoke skipped (diagnostic build)"

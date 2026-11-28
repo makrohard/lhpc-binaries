@@ -25,7 +25,8 @@ Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
    published). Result leaves as a workflow artifact.
 2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
    build toolchain installs ONLY the declared `runtime_deps`, extracts the tarball into a clean root,
-   checks the full ELF dependency closure, and runs the SAME smoke test again — proving the artifact
+   checks the full ELF dependency closure (an `aarch64-trixie` daemon must link lgpio: one built
+   without it runs the USB sticks only), and runs the SAME smoke test again — proving the artifact
    runs on a clean box of the target, not just in the build environment.
 3. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
    concurrency group. It re-validates and RE-HASHES everything (never executing anything from
