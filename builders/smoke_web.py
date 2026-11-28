@@ -54,7 +54,11 @@ def set_https(switch, read, changed_within, is_https_within):
     (127.0.0.1 included) to HTTP as soon as the browser answers its Local Network Access query,
     but only while the user has not flipped the switch. So flip it first (from then on the default
     can no longer change it), let the switch move off the value `read` before it (a stale read
-    must not decide), then flip back if that left HTTP. Returns the clicks made."""
+    must not decide), then flip back if that left HTTP. A disabled switch is the client's own
+    choice (a release client served over HTTPS fixes it on HTTPS): it is left as it is, and the
+    caller judges its value. Returns the clicks made."""
+    if switch.is_disabled():
+        return 0
     switch.click()
     changed_within(read, 2000)          # no change in 2 s: the default moved it first (still judged)
     if is_https_within(2000):

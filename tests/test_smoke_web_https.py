@@ -1,8 +1,9 @@
 """The smoke's decisions, without a browser. It sets the client's HTTPS switch as a user does: one
 flip makes the choice the user's (upstream's later local-address default no longer applies); a
-second flip only if the first left HTTP. It opens the connection dialog from either client's entry
-button, and it judges "connected" on the visible text or the accessible names. The browser itself
-runs only in the lab smoke; these drive the decisions with a fake switch and page texts."""
+second flip only if the first left HTTP; a switch the client disabled is never clicked. It opens
+the connection dialog from either client's entry button, and it judges "connected" on the visible
+text or the accessible names. The browser itself runs only in the lab smoke; these drive the
+decisions with a fake switch and page texts."""
 import importlib.util
 from pathlib import Path
 
@@ -17,11 +18,16 @@ _spec.loader.exec_module(sw)
 class Switch:
     """`stale` = the first read after a click still shows the old value (React not rendered yet)."""
 
-    def __init__(self, checked, default_flips_before_click=False, stale=False):
+    def __init__(self, checked, default_flips_before_click=False, stale=False, disabled=False):
         self.checked, self.flip, self.stale, self.clicks = checked, default_flips_before_click, stale, 0
-        self.shown = checked
+        self.shown, self.disabled = checked, disabled
+
+    def is_disabled(self, timeout=None):
+        return self.disabled
 
     def click(self):
+        if self.disabled:                 # Playwright waits for an enabled switch until the deadline
+            raise AssertionError("clicked a disabled switch")
         if self.flip:                     # upstream's default lands between our read and our click
             self.checked, self.flip = False, False
         self.checked = not self.checked
@@ -47,6 +53,14 @@ def test_the_switch_ends_on_https_as_the_users_choice(checked, flip, stale, clic
     read = "true" if checked else "false"
     assert sw.set_https(s, read, s.changed_within, s.is_https_within) == clicks
     assert s.checked and s.clicks == clicks
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_a_switch_the_client_disabled_is_never_clicked(checked):
+    # A release client served over HTTPS shows the switch on and disabled; the caller judges the value.
+    s = Switch(checked, disabled=True)
+    assert sw.set_https(s, "true" if checked else "false", s.changed_within, s.is_https_within) == 0
+    assert s.clicks == 0 and s.checked is checked
 
 
 @pytest.mark.parametrize("label", ["Add Connection", "Connect a radio", "add connection"])
