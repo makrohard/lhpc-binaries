@@ -12,8 +12,9 @@ Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
 | `amd64-resolute` | a PC on Ubuntu 26.04 | daemon, meshcom | `index-v3.json` only |
 
 A PC target refuses meshtastic and its web client. A PC build leaves out lgpio (lhpc names it Pi-only), so a PC
-daemon is built without it and drives the USB sticks only. That needs daemon v1.7.3 or later in the `lhpc_ref`
-manifest: an older daemon does not build on a PC (`lgpio.h: No such file or directory`).
+daemon is built without it and drives the USB sticks only. That needs daemon v1.7.3 or later (the `lhpc_ref`
+manifest's pin, or `source_commit` when set): an older daemon does not build on a PC (`lgpio.h: No such file or
+directory`).
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
