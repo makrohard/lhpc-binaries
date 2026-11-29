@@ -8,11 +8,11 @@ Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
 | Target | Userland | Stacks built | Index |
 |---|---|---|---|
 | `aarch64-trixie` | Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive) | every stack | the one the `lhpc_ref` manifest names: `index.json` or `index-v3.json` |
-| `amd64-trixie` | a PC on Debian 13 | meshcom | `index-v3.json` only |
-| `amd64-resolute` | a PC on Ubuntu 26.04 | meshcom | `index-v3.json` only |
+| `amd64-trixie` | a PC on Debian 13 | daemon, meshcom | `index-v3.json` only |
+| `amd64-resolute` | a PC on Ubuntu 26.04 | daemon, meshcom | `index-v3.json` only |
 
-A PC target refuses meshtastic and its web client. The daemon links lgpio, which a PC build leaves out (lhpc names
-it Pi-only), so a PC target builds meshcom only.
+A PC target refuses meshtastic and its web client. A PC build leaves out lgpio (lhpc names it Pi-only), so a PC
+daemon is built without it and drives the USB sticks only.
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
