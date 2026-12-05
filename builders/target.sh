@@ -29,11 +29,11 @@ target_check() {
   echo "target: $TARGET ($machine, $codename)"
 }
 
-# The stacks a target builds. Meshtastic (meshtasticd and its web client) is the Pi's only: on a PC it needs SPI, and
-# lhpc keeps its source build there.
+# The stacks a target builds: every target builds every stack, except the Meshtastic web client. It is a browser client
+# with no machine code, so it is built once, on the Pi target, and a PC installs that same build.
 target_stack_check() {
   case "$1" in
-    meshtastic*) [ "$TARGET" = aarch64-trixie ] \
+    meshtastic-web) [ "$TARGET" = aarch64-trixie ] \
       || { echo "FAIL: $1 is built for aarch64-trixie only (target $TARGET)" >&2; exit 4; } ;;
   esac
 }

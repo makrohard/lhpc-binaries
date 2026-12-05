@@ -45,7 +45,7 @@ on:
         type: choice
         options: [dev, stable]
       target:
-        description: "Build target (builders/target.sh): a Pi on Trixie, or a PC on Debian 13 / Ubuntu 26.04 (daemon, meshcom)"
+        description: "Build target (builders/target.sh): a Pi on Trixie, or a PC on Debian 13 / Ubuntu 26.04 (every stack; meshtastic-web on the Pi target only)"
         required: false
         default: aarch64-trixie
         type: choice

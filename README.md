@@ -8,10 +8,11 @@ Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
 | Target | Userland | Stacks built | Index |
 |---|---|---|---|
 | `aarch64-trixie` | Raspberry Pi OS on Pi Zero 2 W, Pi 4, Pi 5 (Debian 13 + the Raspberry Pi archive) | every stack | the one the `lhpc_ref` manifest names: `index.json` or `index-v3.json` |
-| `amd64-trixie` | a PC on Debian 13 | daemon, meshcom | `index-v3.json` only |
-| `amd64-resolute` | a PC on Ubuntu 26.04 | daemon, meshcom | `index-v3.json` only |
+| `amd64-trixie` | a PC on Debian 13 | every stack but meshtastic-web | `index-v3.json` only |
+| `amd64-resolute` | a PC on Ubuntu 26.04 | every stack but meshtastic-web | `index-v3.json` only |
 
-A PC target refuses meshtastic and its web client. A PC build leaves out lgpio (lhpc names it Pi-only), so a PC
+A PC target refuses only the Meshtastic web client: it is a browser client with no machine code, built once on
+the Pi target, and a PC installs that same build. A PC build leaves out lgpio (lhpc names it Pi-only), so a PC
 daemon is built without it and drives the USB sticks only. That needs daemon v1.7.3 or later (the `lhpc_ref`
 manifest's pin, or `source_commit` when set): an older daemon does not build on a PC (`lgpio.h: No such file or
 directory`).

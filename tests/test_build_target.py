@@ -48,16 +48,16 @@ def test_the_container_must_be_the_target(tmp_path):
         assert r.returncode == 4 and why in r.stderr and "reached" not in r.stdout, (target, r.stderr)
 
 
-def test_meshtastic_is_built_for_the_pi_only(tmp_path):
-    for stack in ("meshtastic", "meshtastic-web"):
-        assert _sh(tmp_path, "aarch64-trixie", f"target_stack_check {stack}").returncode == 0
-        for target in ("amd64-trixie", "amd64-resolute"):
+def test_a_pc_builds_every_stack_but_the_web_client(tmp_path):
+    for target in ("aarch64-trixie", "amd64-trixie", "amd64-resolute"):
+        for stack in ("daemon", "meshtastic", "meshcom"):
             r = _sh(tmp_path, target, f"target_stack_check {stack}; echo reached")
-            assert r.returncode == 4 and "reached" not in r.stdout, (stack, target, r.stderr)
-            assert r.stderr.strip() == f"FAIL: {stack} is built for aarch64-trixie only (target {target})"
-    for stack in ("daemon", "meshcom"):
-        r = _sh(tmp_path, "amd64-trixie", f"target_stack_check {stack}; echo reached")
-        assert r.returncode == 0 and r.stdout.strip() == "reached", (stack, r.stderr)
+            assert r.returncode == 0 and r.stdout.strip() == "reached", (stack, target, r.stderr)
+    assert _sh(tmp_path, "aarch64-trixie", "target_stack_check meshtastic-web").returncode == 0
+    for target in ("amd64-trixie", "amd64-resolute"):
+        r = _sh(tmp_path, target, "target_stack_check meshtastic-web; echo reached")
+        assert r.returncode == 4 and "reached" not in r.stdout, (target, r.stderr)
+        assert r.stderr.strip() == f"FAIL: meshtastic-web is built for aarch64-trixie only (target {target})"
 
 
 LHPC_REF = "0123456789abcdef0123456789abcdef01234567"
@@ -116,7 +116,8 @@ def test_the_build_entry_checks_the_target_then_adds_the_archive_for_the_pi_only
 
 
 @pytest.mark.parametrize("stack, target, machine, why", [
-    ("meshtastic", "amd64-trixie", "x86_64", "FAIL: meshtastic is built for aarch64-trixie only (target amd64-trixie)"),
+    ("meshtastic-web", "amd64-trixie", "x86_64",
+     "FAIL: meshtastic-web is built for aarch64-trixie only (target amd64-trixie)"),
     ("daemon", "aarch64-trixie", "x86_64", "FAIL: target aarch64-trixie needs a aarch64 container, this one is x86_64"),
 ])
 def test_the_build_entry_refuses_before_any_package_step(tmp_path, stack, target, machine, why):
