@@ -33,12 +33,12 @@ def _web(n=1, channel="dev", web=WEB, mtd=MTD, **over):
     return e
 
 
-def _daemon(n, pin, sid="meshtastic"):
+def _daemon(n, pin, sid="meshtastic", target="aarch64-trixie"):
     sha = f"{n:064x}"
     return {"filename": f"{sid}-{sha}.tar.zst",
             "url": f"https://github.com/o/r/releases/download/binaries/{sid}-{sha}.tar.zst",
             "sha256": sha, "size": 10, "built_from": pin, "components": {"meshtastic": pin},
-            "lhpc_commit": "c" * 40, "builder_commit": "d" * 40, "target": "aarch64-trixie",
+            "lhpc_commit": "c" * 40, "builder_commit": "d" * 40, "target": target,
             "os": "trixie", "container_digest": "debian@sha256:" + "e" * 64,
             "runtime_deps": ["libgpiod3"], "smoke": {"mode": "mandatory", "result": "passed"},
             "extract_to": "runtime-root", "inputs": {"meshtastic": "f" * 64},
@@ -104,6 +104,14 @@ def test_pick_daemon_entry_takes_the_first_with_the_pin():
     assert pick_daemon_entry(idx, MTD)["sha256"] == f"{2:064x}"
     assert pick_daemon_entry(idx, "9" * 40) is None
     assert pick_daemon_entry({"schema": 3, "stacks": {}}, MTD) is None
+
+
+def test_pick_daemon_entry_skips_a_pc_entry_of_the_same_pin():
+    idx = {"schema": 3, "stacks": {"meshtastic": [_daemon(1, MTD, target="amd64-trixie"),
+                                                  _daemon(2, MTD, target="amd64-resolute"),
+                                                  _daemon(3, MTD)]}}
+    assert pick_daemon_entry(idx, MTD)["sha256"] == f"{3:064x}"
+    assert pick_daemon_entry({"schema": 3, "stacks": {"meshtastic": idx["stacks"]["meshtastic"][:2]}}, MTD) is None
 
 
 def test_peeled_commit_prefers_the_annotated_tags_target():

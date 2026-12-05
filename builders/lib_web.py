@@ -5,9 +5,10 @@ import re
 
 def pick_daemon_entry(idx, pin):
     """The meshtasticd to smoke-test a web client against: the first (newest) schema-3 meshtastic
-    entry built from the controller's `meshtastic` pin, or None."""
+    entry of the Pi target built from the controller's `meshtastic` pin, or None. The web client is
+    built and smoke-tested on the Pi target only, so a PC entry of the same pin is never taken."""
     for e in idx.get("stacks", {}).get("meshtastic", []):
-        if e["components"].get("meshtastic") == pin:
+        if e["target"] == "aarch64-trixie" and e["components"].get("meshtastic") == pin:
             return e
     return None
 
