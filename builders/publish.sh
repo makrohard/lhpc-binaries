@@ -217,14 +217,14 @@ if os.environ["INDEX_NAME"] == "index-v3.json":
 print(f"VALIDATED {d['filename']} ({d['size']} bytes) smoke={d['smoke']}")
 PY
 
-STACK="$(python3 -c "import json,sys; print(json.load(open('$FRAG'))['stack'])")"
-FNAME="$(python3 -c "import json,sys; print(json.load(open('$FRAG'))['filename'])")"
-SHA="$(python3 -c "import json,sys; print(json.load(open('$FRAG'))['sha256'])")"
+STACK="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stack"])' "$FRAG")"
+FNAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["filename"])' "$FRAG")"
+SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$FRAG")"
 
 echo "==> Re-apply the headless package policy in the trusted publisher"
 # A tampered runtime_deps list must not smuggle a graphics/audio package past the build gate.
 source "builders/headless-policy.sh"
-mapfile -t RTDEPS < <(python3 -c "import json; [print(p) for p in json.load(open('$FRAG'))['runtime_deps']]")
+mapfile -t RTDEPS < <(python3 -c 'import json,sys; [print(p) for p in json.load(open(sys.argv[1]))["runtime_deps"]]' "$FRAG")
 headless_deps_check "publish:${STACK}" "${RTDEPS[@]:-}" || exit 6
 PROV_NAME="${STACK}-${SHA}.provenance.txt"
 cp "$OUT/${STACK}.provenance.txt" "$OUT/$PROV_NAME"
