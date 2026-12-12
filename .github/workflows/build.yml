@@ -11,6 +11,8 @@
 #     exact workflow SHA, validates + re-hashes everything it received, NEVER executes anything
 #     from the artifact, publishes content-addressed assets, and uploads index.json LAST under
 #     a single GLOBAL concurrency group (serialized across all stacks).
+#   * Dispatch inputs reach scripts only as environment variables (step `env:`), never pasted
+#     into a `run:` script.
 #
 # All actions are pinned to full commit SHAs; the container is pinned by digest.
 
@@ -79,16 +81,23 @@ jobs:
           persist-credentials: false
 
       - name: Build in the target's container — untrusted code, no credentials in reach
+        env:
+          STACK: ${{ github.event.inputs.stack }}
+          SOURCE_COMMIT: ${{ github.event.inputs.source_commit }}
+          LHPC_REF: ${{ github.event.inputs.lhpc_ref }}
+          SMOKE_TEST: ${{ github.event.inputs.smoke_test }}
+          WEB_CHANNEL: ${{ github.event.inputs.channel }}
+          TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
           docker run --rm \
-            -e STACK="${{ github.event.inputs.stack }}" \
-            -e SOURCE_COMMIT="${{ github.event.inputs.source_commit }}" \
-            -e LHPC_REF="${{ github.event.inputs.lhpc_ref }}" \
-            -e SMOKE_TEST="${{ github.event.inputs.smoke_test }}" \
-            -e WEB_CHANNEL="${{ github.event.inputs.channel }}" \
-            -e TARGET="${{ github.event.inputs.target }}" \
+            -e STACK \
+            -e SOURCE_COMMIT \
+            -e LHPC_REF \
+            -e SMOKE_TEST \
+            -e WEB_CHANNEL \
+            -e TARGET \
             -e BUILDER_COMMIT="${{ github.sha }}" \
             -e CONTAINER_DIGEST="${CONTAINER_IMAGE}" \
             -e GITHUB_RUN_ID="${{ github.run_id }}" \
@@ -141,12 +150,16 @@ jobs:
           path: out
 
       - name: Clean-runtime test — ONLY declared runtime_deps, then the same smoke
+        env:
+          STACK: ${{ github.event.inputs.stack }}
+          SMOKE_TEST: ${{ github.event.inputs.smoke_test }}
+          TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
           docker run --rm \
-            -e STACK="${{ github.event.inputs.stack }}" \
-            -e SMOKE_TEST="${{ github.event.inputs.smoke_test }}" \
-            -e TARGET="${{ github.event.inputs.target }}" \
+            -e STACK \
+            -e SMOKE_TEST \
+            -e TARGET \
             -e INDEX_V3_URL="https://github.com/${{ github.repository }}/releases/download/binaries/index-v3.json" \
             -v "$PWD/builders:/builders:ro" \
             -v "$PWD/keyrings:/keyrings:ro" \
