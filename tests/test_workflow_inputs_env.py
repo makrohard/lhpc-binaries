@@ -5,7 +5,7 @@ import pathlib
 import re
 
 WORKFLOWS = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows"
-INPUT = re.compile(r"\$\{\{[^}]*\binputs\.")
+INPUT = re.compile(r"\$\{\{[^}]*\binputs(\.|\[)")
 RUN = re.compile(r"^(\s*)(?:- )?run:\s*(.*)$")
 
 
@@ -30,7 +30,7 @@ def _scripts(path):
 
 
 def test_no_dispatch_input_is_pasted_into_a_run_script():
-    files = sorted(WORKFLOWS.glob("*.yml"))
+    files = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
     assert {"build.yml", "rollback.yml", "tests.yml"} <= {f.name for f in files}, files
     hits = [f"{f.name}:{n}: {t.strip()}" for f in files for n, t in _scripts(f) if INPUT.search(t)]
     assert hits == [], "dispatch inputs pasted into run: scripts:\n" + "\n".join(hits)

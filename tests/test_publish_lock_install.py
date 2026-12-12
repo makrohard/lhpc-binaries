@@ -14,3 +14,4 @@ def test_publish_installs_only_hash_locked_packages():
         assert "--upgrade" not in ln, ln
         assert "--require-hashes" in ln or ("--no-deps" in ln and "--no-build-isolation" in ln), ln
     assert "--require-hashes --no-deps -r" in lines[0] and "requirements.txt" in lines[0]
+    assert "--only-binary=:all:" in lines[0], "an sdist in the lock would build with unhashed build deps"

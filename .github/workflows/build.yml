@@ -109,6 +109,7 @@ jobs:
             "${CONTAINER_IMAGE}" bash /builders/build.sh
 
       - name: Reclaim outputs (container ran as root)
+        id: reclaim
         if: always()
         # The upload follows links: a link the build left in out/ would ship whatever it points at.
         # Links, FIFOs and other special files are dropped (and listed); files and directories stay.
@@ -120,9 +121,10 @@ jobs:
       # `<stack>.regression` when the failure was that stack's own, and an automated release
       # freezes the pin on it — evidence that is only uploaded when the build SUCCEEDS is
       # evidence that never exists. `if-no-files-found` drops to `warn` for the same reason: on
-      # the failure path there may be nothing but that one file, or nothing at all.
+      # the failure path there may be nothing but that one file, or nothing at all. Nothing is
+      # uploaded unless Reclaim succeeded (a link it failed to drop would ship).
       - name: Hand off via artifact
-        if: always() && github.event.inputs.stack != 'plumbing-check'
+        if: always() && github.event.inputs.stack != 'plumbing-check' && steps.reclaim.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a   # v7.0.1
         with:
           name: out-${{ github.event.inputs.stack }}-${{ github.run_id }}

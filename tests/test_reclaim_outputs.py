@@ -27,6 +27,9 @@ def _reclaim():
 def test_links_and_fifos_never_reach_the_upload(tmp_path):
     body, script, at, upload = _reclaim()
     assert "if: always()" in body and at < upload, "Reclaim must always run, before the upload"
+    assert re.search(r"^ +id: reclaim$", body, re.M), "the Reclaim step has no id"
+    up = re.search(r"- name: Hand off via artifact\n +if: ([^\n]*)\n", BUILD.read_text())
+    assert up and "steps.reclaim.outcome == 'success'" in up.group(1), "the upload must wait for a clean Reclaim"
     out = tmp_path / "out"
     (out / "sub").mkdir(parents=True)
     (out / "demo.tar.zst").write_bytes(b"x")

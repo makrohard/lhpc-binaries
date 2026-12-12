@@ -8,10 +8,12 @@
 # `publish` concurrency group. Old assets are retained for in-flight readers.
 set -euo pipefail
 
-# A dev web commit must be on upstream main: an ancestor of it, as main may have moved since the build.
-# Fetchable alone is not enough: GitHub serves any commit of the repo network, a fork's pull request too.
+# A dev web commit must be a commit on upstream main: an ancestor of it, as main may have moved since the
+# build. Fetchable alone is not enough: GitHub serves any object of the repo network, a fork's pull request
+# too. The branch is named in full (a tag called main would win) and a tag object is no commit.
 web_commit_on_main() {   # <git dir> <upstream url> <commit>
-  git -C "$1" fetch -q --filter=blob:none "$2" main \
+  git -C "$1" fetch -q --filter=blob:none "$2" refs/heads/main \
+    && [ "$(git -C "$1" cat-file -t "$3" 2>/dev/null)" = commit ] \
     && git -C "$1" merge-base --is-ancestor "$3" FETCH_HEAD 2>/dev/null
 }
 
@@ -53,7 +55,7 @@ git -C "$LHPC_SRC/lhpc" -c advice.detachedHead=false checkout --quiet "$EXPECTED
 [ -f "$LHPC_SRC/lhpc/requirements.txt" ] \
   || { echo "FAIL: lhpc@${EXPECTED_LHPC_COMMIT} has no hash-locked requirements.txt" >&2; exit 4; }
 python3 -m venv "$LHPC_SRC/venv"
-"$LHPC_SRC/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$LHPC_SRC/lhpc/requirements.txt" >/dev/null
+"$LHPC_SRC/venv/bin/pip" install --quiet --only-binary=:all: --require-hashes --no-deps -r "$LHPC_SRC/lhpc/requirements.txt" >/dev/null
 "$LHPC_SRC/venv/bin/pip" install --quiet --no-deps --no-build-isolation "$LHPC_SRC/lhpc" >/dev/null
 read -r EXPECTED_BUILT_FROM EXPECTED_COMPONENTS INDEX_URL RECORDING < <(
   BUILDERS_DIR="${BUILDERS_DIR:-builders}" "$LHPC_SRC/venv/bin/python" - "$EXPECTED_STACK" "$SOURCE_COMMIT" <<'PY'
