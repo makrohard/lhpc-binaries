@@ -31,7 +31,7 @@ directory`).
    lhpc (pure Python) at an EXACTLY resolved ref (no fallback — a typo fails the build) and
    drives lhpc's own build recipe at the chosen `source_commit`. A mandatory smoke test gates
    the artifact (`smoke_test=false` produces a build-only diagnostic that can never be
-   published). Result leaves as a workflow artifact.
+   published). Result leaves as a workflow artifact (links and special files are dropped first).
 2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
    build toolchain installs ONLY the declared `runtime_deps`, extracts the tarball into a clean root,
    checks the full ELF dependency closure (an `aarch64-trixie` daemon must link lgpio: one built
