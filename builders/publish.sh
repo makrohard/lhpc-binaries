@@ -42,9 +42,12 @@ LHPC_SRC="$(mktemp -d)"
 git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git "$LHPC_SRC/lhpc"
 git -C "$LHPC_SRC/lhpc" fetch --quiet origin "$EXPECTED_LHPC_COMMIT"
 git -C "$LHPC_SRC/lhpc" -c advice.detachedHead=false checkout --quiet "$EXPECTED_LHPC_COMMIT"
+# The venv runs next to the write token: only LHPC's hash-locked packages, nothing else from PyPI.
+[ -f "$LHPC_SRC/lhpc/requirements.txt" ] \
+  || { echo "FAIL: lhpc@${EXPECTED_LHPC_COMMIT} has no hash-locked requirements.txt" >&2; exit 4; }
 python3 -m venv "$LHPC_SRC/venv"
-"$LHPC_SRC/venv/bin/pip" install --quiet --upgrade pip >/dev/null
-"$LHPC_SRC/venv/bin/pip" install --quiet "$LHPC_SRC/lhpc" >/dev/null
+"$LHPC_SRC/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$LHPC_SRC/lhpc/requirements.txt" >/dev/null
+"$LHPC_SRC/venv/bin/pip" install --quiet --no-deps --no-build-isolation "$LHPC_SRC/lhpc" >/dev/null
 read -r EXPECTED_BUILT_FROM EXPECTED_COMPONENTS INDEX_URL RECORDING < <(
   BUILDERS_DIR="${BUILDERS_DIR:-builders}" "$LHPC_SRC/venv/bin/python" - "$EXPECTED_STACK" "$SOURCE_COMMIT" <<'PY'
 import json, os, sys

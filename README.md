@@ -39,8 +39,10 @@ directory`).
    runs on a clean box of the target, not just in the build environment.
 3. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
    concurrency group. It re-validates and RE-HASHES everything (never executing anything from
-   the artifact), uploads the **content-addressed** asset `<stack>-<sha256>.tar.zst` (immutable,
-   old assets retained) plus a plain-text provenance file, and uploads the index LAST as the
+   the artifact), re-derives the provenance from LHPC in a venv that installs only LHPC's
+   hash-locked `requirements.txt`, uploads the **content-addressed** asset
+   `<stack>-<sha256>.tar.zst` (immutable, old assets retained) plus a plain-text provenance file,
+   and uploads the index LAST as the
    pointer switch: the one the `lhpc_ref` manifest's `[stack.binary] index_url` names,
    `index.json` (saving the one it replaces as `index.prev.json`) or `index-v3.json`. A
    transient index-read failure aborts the publish — it can never wipe the other stacks'
