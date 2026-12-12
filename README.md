@@ -96,8 +96,8 @@ index-v3 meshtastic entry (publish that first). The smoke (runtime-test job, a c
 meshtasticd on SimRadio with `RootPath` = the client; headless Chromium connects through the client's own HTTP dialog
 (switching it to HTTPS as a user does where the client offers the choice: the client defaults local addresses to HTTP; a switch the client fixed on HTTPS is left as it is) and must show the node's long name (read from the daemon's log) as connected within 120 s; the same client with its
 main bundle truncated must FAIL that check. The publisher checks the client commit against upstream (a stable tag must
-name it; a dev commit must be fetchable) and files the entry under the dispatched channel; a stable and a dev entry of
-one commit are two compositions.
+name it; a dev commit must be on upstream `main`) and files the entry under the dispatched channel; a stable and a
+dev entry of one commit are two compositions.
 
 ## Trust
 Binaries are served from this **public** repo over HTTPS and verified by **sha256 + size**

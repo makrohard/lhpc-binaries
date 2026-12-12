@@ -8,6 +8,13 @@
 # `publish` concurrency group. Old assets are retained for in-flight readers.
 set -euo pipefail
 
+# A dev web commit must be on upstream main: an ancestor of it, as main may have moved since the build.
+# Fetchable alone is not enough: GitHub serves any commit of the repo network, a fork's pull request too.
+web_commit_on_main() {   # <git dir> <upstream url> <commit>
+  git -C "$1" fetch -q --filter=blob:none "$2" main \
+    && git -C "$1" merge-base --is-ancestor "$3" FETCH_HEAD 2>/dev/null
+}
+
 OUT="${1:?artifact dir}"
 REL="binaries"
 REPO="${GITHUB_REPOSITORY}"
@@ -68,7 +75,7 @@ PY
 if [ "$EXPECTED_STACK" = meshtastic-web ]; then
   # No ref goes in, so the web commit comes from the build; it must be upstream's own, as the
   # channel says: stable = the commit the release tag `web_version` names, dev = a commit
-  # upstream serves. The entry goes into index-v3.json only, under the dispatched channel.
+  # on upstream main. The entry goes into index-v3.json only, under the dispatched channel.
   read -r WEB_COMMIT WEB_CHANNEL_F WEB_VERSION < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
 print(d["components"]["meshtastic-web"], d["channel"], d["web_version"])' "$FRAG")
   [[ "$WEB_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: web commit is not a full sha" >&2; exit 4; }
@@ -83,8 +90,8 @@ print(peeled_commit(sys.stdin.read(), sys.argv[1]) or "")' "$WEB_VERSION")"
     [ "$TAGGED" = "$WEB_COMMIT" ] || { echo "FAIL: upstream tag $WEB_VERSION is ${TAGGED:-absent}, not $WEB_COMMIT" >&2; exit 4; }
   else
     git init -q "$LHPC_SRC/webcheck"
-    git -C "$LHPC_SRC/webcheck" fetch -q --depth 1 "$WEB_UP" "$WEB_COMMIT" \
-      || { echo "FAIL: upstream serves no commit $WEB_COMMIT" >&2; exit 4; }
+    web_commit_on_main "$LHPC_SRC/webcheck" "$WEB_UP" "$WEB_COMMIT" \
+      || { echo "FAIL: web commit $WEB_COMMIT is not on upstream main" >&2; exit 4; }
   fi
   EXPECTED_BUILT_FROM="$WEB_COMMIT"
   EXPECTED_COMPONENTS="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["meshtastic-web"]=sys.argv[2]
