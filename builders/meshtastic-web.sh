@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# The Meshtastic web client for one channel, inside the Trixie container. It takes NO ref:
-#   dev    = upstream `main` HEAD at run time (`git ls-remote`), built with upstream's own recipe
-#            (pnpm install --frozen-lockfile; apps/web: pnpm run build, pnpm run package) under a
-#            sha256-pinned Node and JDK 21 (upstream's sdk-kmp Gradle build needs it);
-#   stable = upstream's newest release, its `build.tar` asset republished as it is.
-# A dev SOURCE_COMMIT (40 hex) builds that upstream commit instead of main HEAD: a DIAGNOSTIC run
-# (smoke included) that the workflow never publishes and publish.sh refuses.
-# Either way the artifact holds the client as meshtasticd serves it (gunzipped, as LHPC's
-# meshtastic-web-assets.sh leaves it) under build/tools/meshtastic-web/web/, nothing else. The lab
-# smoke (a browser against meshtasticd) runs in the runtime-test job; it is what admits the entry.
+# The Meshtastic web client for one channel (no ref input): dev = upstream `main` HEAD, built by
+# upstream's own pnpm recipe under pinned Node + JDK 21; stable = the newest release's `build.tar` as
+# it is. A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published. The artifact holds only
+# the client as meshtasticd serves it (gunzipped), under build/tools/meshtastic-web/web/.
 set -euo pipefail
 
 DIST=/out

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the loraham daemon (C++; RadioLib linked in) inside the Trixie container.
-# Approach A: drive lhpc's OWN build so the recipe never drifts. Source pins are read
-# from lhpc's manifest (no hardcoding); SOURCE_COMMIT overrides the daemon commit only.
+# Build the loraham daemon (C++; RadioLib linked in) inside the target container.
+# It drives lhpc's own build, so the recipe never drifts. Source pins come from lhpc's manifest;
+# SOURCE_COMMIT overrides the daemon commit only.
 set -euo pipefail
 
 ROOT=/build/root

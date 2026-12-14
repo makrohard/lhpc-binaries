@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Point one or more stacks back at a previously published artifact — no rebuild.
 
-The publisher keeps every artifact it ever published (content-addressed, never clobbered) and,
-since the previous-index change, the index it replaced. Rolling back is therefore a POINTER
-move: re-file an entry that was already built, smoke-tested, runtime-tested and validated.
+The publisher keeps every artifact it published (content-addressed, never clobbered) and the index
+it replaced, so rolling back is a POINTER move: re-file an entry that was already built,
+smoke-tested, runtime-tested and validated.
 
 What this refuses to do, and why:
 

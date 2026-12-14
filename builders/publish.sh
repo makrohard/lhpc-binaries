@@ -32,7 +32,7 @@ EXPECTED_STACK="${EXPECTED_STACK:?}"
 EXPECTED_BUILDER_COMMIT="${EXPECTED_BUILDER_COMMIT:?}"
 EXPECTED_LHPC_COMMIT="${EXPECTED_LHPC_COMMIT:?}"
 EXPECTED_CONTAINER_DIGEST="${EXPECTED_CONTAINER_DIGEST:?}"
-# The dispatched build target (unset: the Pi's, the only one before targets were an input).
+# The dispatched build target (unset: the Pi's).
 EXPECTED_TARGET="${EXPECTED_TARGET:-aarch64-trixie}"
 SOURCE_COMMIT="${SOURCE_COMMIT:-}"
 # A meshtastic-web build of a pinned upstream commit is a diagnostic: never published (refused before

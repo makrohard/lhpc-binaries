@@ -45,9 +45,9 @@ TRANSPORT = re.compile(
 HTTP_STATUS = re.compile(r"(?:returned error|HTTP [Ee]rror):? (\d{3})|status code '(\d{3})'")
 WRAPPER_STEPS = 2
 # What may follow the deciding line besides blank lines and the wrappers, each a whole line: meson's
-# log pointer, and the line lhpc itself writes last in every build step's log since v0.11.10
-# (lhpc/core/jobs.py `progress.quiet_line`: "[progress] longest quiet 7.8 s"). lhpc's other
-# trailer, `[TIMED OUT ... job was KILLED ...]`, is not here: a killed step is no transfer.
+# log pointer, and the line lhpc itself writes last in every build step's log (lhpc/core/jobs.py
+# `progress.quiet_line`: "[progress] longest quiet 7.8 s"). lhpc's other trailer,
+# `[TIMED OUT ... job was KILLED ...]`, is not here: a killed step is no transfer.
 TRAILER = re.compile(r"A full log can be found at .*|\[progress\] longest quiet \d+(?:\.\d+)? s")
 # gcc/clang: `file:line[:col]: [fatal ]error:` (lowercase). Meson's `file:l:c: ERROR:` is not one.
 COMPILER = re.compile(r"\S+:\d+(?::\d+)?: (?:fatal )?error:")

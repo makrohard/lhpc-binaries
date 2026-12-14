@@ -47,9 +47,8 @@ daemon_stage() {  # daemon_stage <stage dir> <daemon source path> <binary> [libr
   [ -z "${4:-}" ] || install -D -m 0644 "$4" "$1/$2/loraham_daemon/lib/libloraham-ch341.so"
 }
 
-# Derive runtime packages for one ELF: ldd -> dpkg -S. A library that cannot be mapped to a
-# package is a HARD failure (the audit found silent drops could ship an artifact whose declared
-# runtime_deps are insufficient on a clean Pi).
+# Derive runtime packages for one ELF: ldd -> dpkg -S. A library that maps to no package is a HARD
+# failure: a silent drop would ship runtime_deps that are not enough on a clean Pi.
 deps_of() {
   local elf="$1" so pkg
   ldd "$elf" 2>/dev/null | grep -oE '/[^ ]+\.so[.0-9]*' | sort -u \
@@ -155,20 +154,10 @@ run_smoke() {
   SMOKE_RESULT="passed"
 }
 
-# Run `lhpc build <stack>`, and on failure leave BOUNDED evidence for the release bot.
-#
-# An automated release freezes an upstream pin on this answer, so the question "was that failure
-# this stack's own?" is asked of the CONTROLLER at the exact commit we were told to build — the
-# same rule the release-verification lane applies to the same typed output. A second copy of it
-# in shell would drift, and the direction it drifts in is freezing a pin over a broken package
-# index. Everything unrecognised stays unclassified: no file is written, and the bot reports an
-# ordinary failure.
-#
-# The evidence BINDS itself to this execution. A marker alone says "some meshtastic build broke";
-# the bot must be able to tell that it was THIS dispatch, of THIS candidate.
-#
-# The filename is visible on purpose: `upload-artifact` drops dotfiles by default, so a
-# `.regression` member would have been written, uploaded into nothing, and silently never read.
+# Run `lhpc build <stack>`; on failure leave bounded evidence for the release bot. The controller, at
+# the exact commit built, judges whether the failure is this stack's own (one rule, shared with release
+# verification; anything unrecognised writes no file). The evidence names this run, attempt and lhpc
+# commit; the file name has no leading dot because upload-artifact drops dotfiles.
 build_stack() {
   # `$OUT_DIR` is the artifact hand-off directory; the container mounts it at /out. Named rather
   # than hard-coded so this can be driven outside the container by its own test.
@@ -176,7 +165,7 @@ build_stack() {
   # A failure that a TRANSFER ended (lib_transfer.py: the failing step's own last error is a
   # network or server failure) is repeated, at most twice, after a wait. Nothing else is: the
   # regression check comes first, and evidence written means the recipe broke.
-  # At most REPEATS repeats, whatever BUILD_TRANSFER_WAITS lists (it only sets the waits).
+  # Each listed wait permits one retry, capped at `repeats`.
   local -r repeats=2
   read -r -a waits <<< "${BUILD_TRANSFER_WAITS:-60 180}"
   cap="$(mktemp)"

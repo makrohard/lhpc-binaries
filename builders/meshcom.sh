@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the meshcom stack inside the Trixie container: qemu-system-xtensa (from source, headless),
-# the MeshCom firmware images (flash.bin & co.), and the bridge. Approach A via lhpc build.
+# Build the meshcom stack inside the target container through `lhpc build`: qemu-system-xtensa
+# (from source, headless), the MeshCom firmware images (flash.bin & co.) and the bridge.
 # XR_PASSWORD is @file?: (optional) — with no secret file present it builds with an empty value
 # (the published firmware is OPEN-AUTH; lhpc's binary channel runs the bridge accordingly).
 set -euo pipefail
@@ -30,11 +30,8 @@ HEAD="$(git -C "$ROOT/$Q_PATH" rev-parse HEAD)"
 echo "==> lhpc build meshcom (qemu-from-source + firmware + bridge — slowest)"
 build_stack meshcom || exit 5
 
-# The artifact is LABELLED with the manifest's meshcom-firmware pin (lib_provenance derives the
-# components map from the manifest). Until lhpc 0.9.2 the QEMU build fetched a hardcoded commit,
-# so the label and the bytes disagreed for every artifact since 0.2.10 (finding R8). Refuse to
-# pack anything whose firmware checkout is not the pin: the label must be the truth, not a copy
-# of the manifest.
+# The artifact is labelled with the manifest's meshcom-firmware pin (lib_provenance), so a firmware
+# checkout that is not that pin is refused: the label must match the bytes.
 read -r _FW_REMOTE FW_PIN _FW_PATH <<<"$(read_src meshcom-firmware)"
 FW_WORK="$ROOT/$Q_PATH/.work/MeshCom-Firmware"
 FW_HEAD="$(git -C "$FW_WORK" rev-parse HEAD 2>/dev/null || echo missing)"
@@ -82,18 +79,14 @@ echo "==> QEMU source companion: $QSRC ($(stat -c %s "$DIST/$QSRC") bytes)"
 FLASH_DIR="$(dirname "$FLASH")"; FREL="${FLASH_DIR#"$ROOT"/}"
 mkdir -p "$STAGE/$FREL"
 cp -a "$FLASH_DIR"/*.bin "$STAGE/$FREL/"
-# The completion marker is what the controller reads to decide the stack counts as built, and it
-# now also carries the build inputs the controller compares against. An artifact shipped without
-# it leaves every box reading "not built" with no recovery but a republish — so its absence is a
-# build failure here, never a silent omission.
+# The controller reads the completion marker to decide the stack is built: an artifact without it
+# reads "not built" on every box, so its absence fails the build here.
 MK="$FLASH_DIR/.lhpc-build-complete"
 [ -f "$MK" ] || { echo "FAIL: build marker not at $MK — publishing without it would make every box read meshcom as not built" >&2; exit 5; }
 cp "$MK" "$STAGE/$FREL/"
-# The build-input SIDECAR lives beside the artifact (same directory as flash.bin): since lhpc 0.7.0
-# it records the packaged assets the build consumed, and `is_built` compares it byte for byte. Ask
-# the CONTROLLER whether it records anything for this stack; if it does and no sidecar reached the
-# stage, that is a build failure — an artifact without it reads NOT built on every 0.7.0 box with
-# no recovery but a republish (exactly what the cfec05e proof build did).
+# The build-input sidecar beside flash.bin records the packaged assets the build consumed, and
+# `is_built` compares it byte for byte. If the controller records inputs for this stack, a missing
+# sidecar fails the build: without it every box reads the stack as not built.
 SIDE="$FLASH_DIR/.lhpc-build-inputs"
 RECORDS="$("$PY" -c "
 from lhpc.core.manifest import load_manifest

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build headless meshtasticd (PlatformIO env `native`) + web assets inside the Trixie container.
-# Approach A: lhpc build runs the real recipe, INCLUDING the link-gate build step that proves no
-# X11/SDL linkage. The shared headless policy is a second gate on the derived runtime deps.
+# Build headless meshtasticd (PlatformIO env `native`) + web assets inside the target container.
+# `lhpc build` runs the real recipe, including the link-gate step that proves no X11/SDL linkage.
+# The shared headless policy is a second gate on the derived runtime deps.
 set -euo pipefail
 
 ROOT=/build/root
@@ -49,12 +49,8 @@ cp -a "$ROOT/build/tools/meshtasticd/." "$STAGE/build/tools/meshtasticd/"
 MK="$ROOT/$M_PATH/.lhpc-build-complete"
 [ -f "$MK" ] || { echo "FAIL: build marker not at $MK — publishing without it would make every box read meshtastic as not built" >&2; exit 5; }
 install -D "$MK" "$STAGE/$M_PATH/.lhpc-build-complete"
-# The recorded build inputs live beside the BUILT ARTIFACT, inside build/tools/meshtasticd,
-# which is already a publish root in every released manifest. They were briefly written beside
-# the source marker instead: that needed a root released controllers do not declare, so the
-# whole artifact was refused on every box while installing fine on the candidate that had
-# widened its own roots. `lhpc build` writes it, so it is already inside $STAGE with the rest
-# of that directory — nothing to copy here. Verified rather than assumed:
+# The recorded build inputs live beside the built artifact in build/tools/meshtasticd, a publish
+# root of every released manifest. The directory copy above includes them.
 RECORDS=$("$PY" -c "
 from lhpc.core.manifest import load_manifest
 print(any(c.build_inputs or getattr(c, 'asset_inputs', ()) for st in load_manifest()

@@ -2,10 +2,8 @@
 # Runs INSIDE the digest-pinned container of the build TARGET (target.sh). Sets up the build environment,
 # installs lhpc (pure Python — no compile), then dispatches to the per-stack builder.
 #
-# SECURITY: this stage executes UNTRUSTED upstream build systems. The container therefore sees
-# only read-only /builders + /keyrings and a writable /out — no git checkout of this repo, no
-# credentials of any kind (the workflow's build job runs with contents: read and a
-# persist-credentials:false checkout on the host side).
+# SECURITY: this stage runs UNTRUSTED upstream build systems, so the container sees only read-only
+# /builders + /keyrings and a writable /out: no checkout of this repo, no credentials.
 set -euo pipefail
 # The start of this build, for the repeat budget of a transfer failure (lib-build.sh build_stack).
 export BUILD_T0="${BUILD_T0:-$(date +%s)}"
@@ -25,10 +23,8 @@ apt-get update -qq
 apt-get install -y --no-install-recommends \
   git ca-certificates curl python3 python3-venv python3-pip xz-utils zstd file \
   build-essential cmake >/dev/null
-# build-essential (gcc/g++/make) + cmake are UNIVERSAL compile prerequisites. lhpc's per-stack
-# manifest deps assume a shared system where build-essential is already present (declared by the
-# daemon stack; installed system-wide by bootstrap-deps' merged transaction) — meshtastic's own
-# `require` list does NOT include gcc, so a per-stack build must provide the base toolchain here.
+# build-essential + cmake: lhpc's stack manifests assume a system toolchain (meshtastic's `require`
+# list has no gcc), so a per-stack build installs it here.
 
 echo "==> Raspberry Pi archive (the Pi's userland: Debian Trixie + archive.raspberrypi.com; the Pi target only)"
 # Raspberry Pi OS = Debian + the RPi archive, which ships RPi-specific packages (e.g. liblgpio-dev, used by
@@ -45,9 +41,8 @@ if [ "${STACK:-}" != "plumbing-check" ] && [ "${SMOKE_TEST:-true}" != "false" ] 
   echo "      (got '${LHPC_REF:-main}'). Use smoke_test=false for diagnostic branch builds." >&2
   exit 4
 fi
-# Any branch, tag or full SHA resolves through one honest path: fetch the requested ref, detach
-# at the RESOLVED commit, assert, print, and RECORD it in the fragment. A typo or unknown ref
-# FAILS the build — it can never silently become default main.
+# Any branch, tag or full SHA: fetch it, detach at the resolved commit, assert, print and record it
+# in the fragment. An unknown ref fails the build; it never falls back to main.
 git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git /opt/lhpc-src
 git -C /opt/lhpc-src fetch --quiet origin "${LHPC_REF:-main}"
 LHPC_COMMIT="$(git -C /opt/lhpc-src rev-parse --verify FETCH_HEAD^{commit})"

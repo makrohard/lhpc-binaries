@@ -1,9 +1,6 @@
-"""THE index-entry validator — one implementation, used for the entry being published AND for
-every entry preserved from the current index.
-
-They used to be two similar-looking code paths in publish.sh; two rule sets that must agree but
-are written twice will drift, and the weaker one decides what reaches the release (audit
-finding). Everything an index entry must satisfy lives here.
+"""THE index-entry validator: one implementation, for the entry being published AND for every
+entry preserved from the current index. Two rule sets written twice drift, and the weaker one
+decides what reaches the release.
 """
 
 import hashlib
@@ -21,10 +18,9 @@ SIDECAR = ".lhpc-build-inputs"
 INDEX_V3_MAX_BYTES = 1 << 20
 _V3_FIELDS = {"inputs": dict, "published_at": str}
 # Optional publisher field: "<GITHUB_RUN_ID>.<GITHUB_RUN_ATTEMPT>" of the publishing run, so a
-# release bot can tell its own entry from another run's identical build. Entries published before
-# it have none and stay valid.
+# release bot can tell its own entry from another run's identical build. Entries without it stay valid.
 _V3_OPTIONAL = {"build_run": str}
-# The Meshtastic web client (B2): a schema-3-only stack whose entries also say which channel they
+# The Meshtastic web client: a schema-3-only stack whose entries also say which channel they
 # serve and which client version they are, and pair the client with the meshtasticd it was
 # smoke-tested against.
 WEB_STACK = "meshtastic-web"
@@ -43,10 +39,9 @@ _SMOKE_PASSED = {"mode": "mandatory", "result": "passed"}
 TARGETS = {"aarch64-trixie": "trixie", "amd64-trixie": "trixie", "amd64-resolute": "resolute"}
 V2_TARGETS = ("aarch64-trixie",)
 
-# Per-stack top-level path prefixes an artifact may contain. An artifact must not carry files
-# outside its OWN stack's trees, or it could overwrite another stack's source/scripts/binaries in
-# the shared runtime root when extracted (audit: the broad src|build prefixes allowed cross-stack
-# writes). Prefixes end with "/".
+# Per-stack top-level path prefixes an artifact may contain: files outside its OWN stack's trees
+# could overwrite another stack's source/scripts/binaries in the shared runtime root. Prefixes end
+# with "/".
 STACK_PATHS = {
     "daemon": ("src/loraham-daemon/",),
     "meshtastic": ("build/tools/meshtasticd/", "src/meshtastic-firmware/"),
@@ -80,8 +75,7 @@ def validate_entry(sid, e, targets=V2_TARGETS):
         return f"bad stack id {sid!r}"
     if not isinstance(e, dict):
         return f"entry {sid!r} is not an object"
-    # STRICT shape: exactly the known fields, no unknowns (a tampered fragment must not smuggle
-    # extra keys past the validator; audit finding).
+    # STRICT shape: exactly the known fields, so a tampered fragment cannot smuggle extra keys past.
     extra = set(e) - set(_FIELDS)
     if extra:
         return f"entry {sid!r}: unexpected field(s) {sorted(extra)}"
@@ -121,12 +115,9 @@ def validate_entry(sid, e, targets=V2_TARGETS):
 def load_index(raw_obj):
     """Validate a decoded current index and return (index, error).
 
-    STRICT: only a schema-2 index with a stacks table is accepted. There is no v1 migration —
-    the published index has been schema 2 since the first release, and a "looks like v1" rule
-    accepted shapes nobody could positively identify (an empty object, or any mapping whose
-    values merely carry string `filename`/`sha256` fields) and then replaced the index with an
-    empty one, erasing every preserved stack. A missing index.json asset is handled by the
-    caller; anything present but unrecognised is a hard failure.
+    STRICT: only a schema-2 index with a stacks table is accepted, so an unidentified shape is never
+    replaced by an empty index. A missing index.json asset is handled by the caller; anything
+    present but unrecognised is a hard failure.
     """
     if not isinstance(raw_obj, dict):
         return None, "index is not an object"

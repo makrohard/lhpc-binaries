@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE single headless-policy validator (was three per-builder copies of one regex).
+# The headless-policy validator.
 #
 #   headless_deps_check  <name> <pkg>...   — fail if any RUNTIME PACKAGE is graphics/audio
 #   ldd_closure_check    <name> <elf>...   — fail if any ELF has an unresolved "not found" dep

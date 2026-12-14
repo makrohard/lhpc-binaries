@@ -18,7 +18,7 @@ smoke_daemon() {
   # no radio hardware needed. The daemon is a Unix-socket service; there is no web check.
   if ! out="$("$bin" --version 2>&1)"; then
     echo "FAIL: daemon --version did not exit 0" >&2
-    # Honest classification: a missing library is an environment/packaging problem, not a build bug.
+    # A missing library is an environment/packaging problem, not a build bug.
     grep -iE "error while loading shared|cannot open shared object" <<<"$out" >&2 || echo "$out" >&2
     exit 7
   fi
@@ -127,7 +127,7 @@ smoke_meshcom() {
 }
 
 smoke_bridge() {
-  # --- bridge: exec + STARTUP path (the packaged bridge was only existence+ldd checked before) ---
+  # --- bridge: exec + startup path ---
   # `--backend fake` is the built-in bounded backend, so no real LoRaHAM daemon or MeshCom endpoint
   # is needed: the bridge must execute (dynamic link OK), then actually come up and serve TCP.
   local bridge="$ROOT/src/meshcom-loraham-bridge/build/meshcom-loraham-bridge"

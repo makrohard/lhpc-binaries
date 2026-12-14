@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CLEAN-RUNTIME test stage (A6). Runs in a FRESH digest-pinned container of the TARGET WITHOUT any
+# CLEAN-RUNTIME test stage. Runs in a FRESH digest-pinned container of the TARGET WITHOUT any
 # build toolchain. Proves the artifact runs with ONLY the declared runtime_deps installed —
 # the build container is full of compilers and -dev packages and proves nothing about a Pi.
 #
@@ -9,8 +9,7 @@ set -euo pipefail
 STACK="${STACK:?}"
 FRAG="${FS_ROOT:-}/out/${STACK}.frag.json"
 [ -f "$FRAG" ] || { echo "FAIL: fragment $FRAG missing" >&2; exit 2; }
-# Bind the fragment's internal stack to the trusted dispatched $STACK (audit: this job used $STACK
-# for the path but then read the fragment's own fields — a mismatched stack must fail here).
+# Bind the fragment's internal stack to the trusted dispatched $STACK: a mismatched stack fails here.
 FSTACK="$(sed -n 's/.*"stack"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$FRAG" | head -1)"
 [ "$FSTACK" = "$STACK" ] || { echo "FAIL: fragment stack '$FSTACK' != dispatched '$STACK'" >&2; exit 2; }
 
@@ -50,10 +49,9 @@ before="$(pkgset)"
 [ -z "$DEPS" ] || apt-get install -y --no-install-recommends $DEPS >/dev/null
 mapfile -t DELTA < <(comm -13 <(printf '%s\n' "$before") <(pkgset))
 echo "packages added by runtime_deps: ${DELTA[*]:-<none>}"
-# The COMPLETE delta (runtime_deps + everything they transitively pulled) — not just the ldd-named
-# packages — must contain no GUI/audio and no compiler/development package. A runtime dep must never
-# drag a graphical, audio or build stack onto a Pi (audit: the name-only ldd scan missed packages
-# pulled transitively, or added by a tampered runtime_deps list).
+# The COMPLETE delta (runtime_deps + everything they pulled in transitively, not just the ldd-named
+# packages) must hold no GUI/audio and no compiler/development package: a runtime dep must never drag
+# a graphical, audio or build stack onto a Pi.
 headless_deps_check "runtime-delta" "${DELTA[@]:-}" || exit 6
 _DEVRE='(-dev|-dbg)$|^(gcc|g\+\+|clang|cpp|make|cmake|ninja-build|binutils|pkg-config|autoconf|automake|libtool|libc6-dev|linux-libc-dev|build-essential)([:.+-]|$)'
 if printf '%s\n' "${DELTA[@]:-}" | grep -qE -- "$_DEVRE"; then
@@ -86,9 +84,8 @@ echo "ELF binaries in artifact: ${#ELFS[@]}"
 ldd_closure_check "$STACK-clean" "${ELFS[@]}"
 
 echo "==> Every resolved library must come from runtime_deps or the documented base image"
-# The harness itself installs curl/git/python3/file/procps and their libraries. Without this
-# check a MISSING declared dependency can be silently satisfied by a harness package, and the
-# artifact then fails on a real Pi that installed only runtime_deps (audit finding).
+# The harness itself installs curl/git/python3/file/procps and their libraries: without this check a
+# MISSING declared dependency could be met by a harness package and fail only on a real Pi.
 BASE_ALLOW="libc6 libgcc-s1 libstdc++6 zlib1g libzstd1 liblzma5 libbz2-1.0 libselinux1 libpcre2-8-0"
 bad=0
 for elf in "${ELFS[@]}"; do
