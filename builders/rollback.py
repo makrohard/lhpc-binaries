@@ -95,6 +95,9 @@ class Release:
     def upload(self, path: Path) -> None:
         self._gh("release", "upload", self.tag, str(path), "--clobber")
 
+    def delete(self, name: str) -> None:
+        self._gh("release", "delete-asset", self.tag, name, "--yes")
+
 
 def _validated(raw: bytes, what: str) -> dict:
     try:
@@ -173,7 +176,7 @@ def rollback(stacks: list, snapshot: dict, expect: dict, release: Release) -> li
     return report
 
 
-def _validated_v3(raw: bytes, what: str) -> dict:
+def validated_v3(raw: bytes, what: str) -> dict:
     try:
         idx, err = load_index_v3(json.loads(raw))
     except (ValueError, TypeError) as exc:
@@ -189,7 +192,7 @@ def withdraw_v3(keys: dict, release: Release) -> list:
     is another publisher's entry); absent -> already withdrawn. Nothing is uploaded unless every
     key passes, and the upload is read back."""
     try:
-        live = _validated_v3(release.read_asset(INDEX_V3), "the live index-v3")
+        live = validated_v3(release.read_asset(INDEX_V3), "the live index-v3")
     except FileNotFoundError:
         raise SystemExit(f"FAIL: the release has no {INDEX_V3} -- nothing to withdraw "
                          "from") from None
@@ -209,7 +212,7 @@ def withdraw_v3(keys: dict, release: Release) -> list:
     if not gone:
         return report
     text = json.dumps(live, indent=2, sort_keys=True)     # as publish.sh writes it
-    _validated_v3(text.encode(), "the index-v3 after the withdrawal")
+    validated_v3(text.encode(), "the index-v3 after the withdrawal")
     err = v3_size_error(text)
     if err:
         raise SystemExit(f"FAIL: {err} -- refusing to withdraw; nothing was uploaded")
@@ -217,7 +220,7 @@ def withdraw_v3(keys: dict, release: Release) -> list:
         out = Path(td) / INDEX_V3
         out.write_text(text)
         release.upload(out)
-    back = _validated_v3(release.read_asset(INDEX_V3),
+    back = validated_v3(release.read_asset(INDEX_V3),
                          "the index-v3 read back after the withdrawal")
     for sid, key in gone:
         if any(entry_key(e) == key for e in back["stacks"].get(sid, [])):
