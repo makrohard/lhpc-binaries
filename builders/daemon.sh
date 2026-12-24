@@ -27,10 +27,10 @@ else
 fi
 
 echo "==> Clone sources"
-git clone --quiet "$R_REMOTE" "$ROOT/$R_PATH"
+retry 3 git clone --quiet "$R_REMOTE" "$ROOT/$R_PATH"
 git -C "$ROOT/$R_PATH" -c advice.detachedHead=false checkout --quiet "$R_PIN"
 [ -z "$P_SRC" ] || clone_pin "$P_REMOTE" "$P_PIN" "$ROOT/$P_PATH"
-git clone --quiet "$D_REMOTE" "$ROOT/$D_PATH"
+retry 3 git clone --quiet "$D_REMOTE" "$ROOT/$D_PATH"
 git -C "$ROOT/$D_PATH" fetch --quiet origin "$COMMIT" 2>/dev/null || true
 git -C "$ROOT/$D_PATH" -c advice.detachedHead=false checkout --quiet "$COMMIT"
 

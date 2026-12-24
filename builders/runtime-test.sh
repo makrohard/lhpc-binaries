@@ -21,6 +21,7 @@ apt-get install -y --no-install-recommends \
 
 echo "==> Target userland (runtime_deps may include RPi-specific packages on the Pi target only)"
 source "${FS_ROOT:-}/builders/target.sh"
+source "${FS_ROOT:-}/builders/retry.sh"
 target_check
 FTARGET="$(sed -n 's/.*"target"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$FRAG" | head -1)"
 [ "$FTARGET" = "$TARGET" ] || { echo "FAIL: fragment target '$FTARGET' != dispatched '$TARGET'" >&2; exit 2; }
@@ -70,7 +71,7 @@ if [ "$STACK" = "meshcom" ]; then
   # exactly what lhpc's binary channel will do on the Pi: clone at the recorded component
   # commit FIRST, then extract the overlay on top.
   QCOMMIT="$(read_frag "['components']['meshcom-qemu']")"
-  git clone --quiet https://github.com/makrohard/meshcom-qemu-raspi.git "$ROOT/src/meshcom-qemu-raspi"
+  retry 3 git clone --quiet https://github.com/makrohard/meshcom-qemu-raspi.git "$ROOT/src/meshcom-qemu-raspi"
   git -C "$ROOT/src/meshcom-qemu-raspi" fetch --quiet origin "$QCOMMIT" 2>/dev/null || true
   git -C "$ROOT/src/meshcom-qemu-raspi" -c advice.detachedHead=false checkout --quiet "$QCOMMIT"
 fi

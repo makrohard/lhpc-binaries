@@ -10,6 +10,7 @@ export BUILD_T0="${BUILD_T0:-$(date +%s)}"
 
 echo "==> Environment"
 source "${FS_ROOT:-}/builders/target.sh"
+source "${FS_ROOT:-}/builders/retry.sh"
 target_check
 target_stack_check "${STACK}"
 sed -n 's/^PRETTY_NAME=//p' /etc/os-release
@@ -43,8 +44,8 @@ if [ "${STACK:-}" != "plumbing-check" ] && [ "${SMOKE_TEST:-true}" != "false" ] 
 fi
 # Any branch, tag or full SHA: fetch it, detach at the resolved commit, assert, print and record it
 # in the fragment. An unknown ref fails the build; it never falls back to main.
-git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git /opt/lhpc-src
-git -C /opt/lhpc-src fetch --quiet origin "${LHPC_REF:-main}"
+retry 3 git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git /opt/lhpc-src
+retry 3 git -C /opt/lhpc-src fetch --quiet origin "${LHPC_REF:-main}"
 LHPC_COMMIT="$(git -C /opt/lhpc-src rev-parse --verify FETCH_HEAD^{commit})"
 git -C /opt/lhpc-src -c advice.detachedHead=false checkout --quiet "$LHPC_COMMIT"
 if [[ "${LHPC_REF:-main}" =~ ^[0-9a-f]{40}$ ]] && [ "$LHPC_COMMIT" != "${LHPC_REF}" ]; then

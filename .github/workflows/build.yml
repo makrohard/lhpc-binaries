@@ -91,6 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
             -e SOURCE_COMMIT \
@@ -158,6 +160,8 @@ jobs:
           TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
             -e SMOKE_TEST \
@@ -193,6 +197,8 @@ jobs:
         if: github.event.inputs.stack == 'meshcom'
         run: |
           set -euo pipefail
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --name srcdeps "${CONTAINER_IMAGE}" bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gcc g++ python3 python3-venv ninja-build meson pkg-config binutils flex bison zstd curl ca-certificates \
             libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev libgcrypt20-dev >/dev/null"

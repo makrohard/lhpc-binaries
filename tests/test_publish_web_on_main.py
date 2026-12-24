@@ -50,7 +50,7 @@ def _upstream(tmp_path, tag_main=False):
 
 def _helper():
     m = re.search(r"^web_commit_on_main\(\) \{.*?^\}\n", PUBLISH.read_text(), re.S | re.M)
-    return m.group(0) if m else ""
+    return f'source "{PUBLISH.parent}/retry.sh"\n' + m.group(0) if m else ""
 
 
 def _dev_block():

@@ -68,7 +68,7 @@ ARCHIVE = ("deb [signed-by=/usr/share/keyrings/raspberrypi-archive.asc] http://a
 def _entry(tmp_path, entry, target, stack, machine, codename):
     """builders/<entry> run as the container runs it, under a scratch FS_ROOT (its builders and keyrings this repo's),
     with a `uname` that prints `machine`, an apt-get that records its calls, and a git that records and fails with
-    97: build.sh stops at its first git call (after the archive step), runtime-test.sh at the web stack's diagnostic
+    97: build.sh stops at its first git call (after the archive step; tried 3 times, without the waits), runtime-test.sh at the web stack's diagnostic
     exit. Returns (completed process, recorded calls, FS_ROOT)."""
     root, bin_ = tmp_path / "root", tmp_path / "bin"
     for d in (root / "etc" / "apt" / "sources.list.d", root / "out", bin_):
@@ -84,7 +84,8 @@ def _entry(tmp_path, entry, target, stack, machine, codename):
     (tmp_path / "os-release").write_text(f'ID=x\nVERSION_CODENAME="{codename}"\n')
     (root / "out" / f"{stack}.frag.json").write_text(f'{{"stack": "{stack}", "target": "{target}"}}\n')
     env = {"PATH": f"{bin_}:{os.environ['PATH']}", "FS_ROOT": str(root), "OS_RELEASE": str(tmp_path / "os-release"),
-           "TARGET": target, "STACK": stack, "LHPC_REF": LHPC_REF, "SMOKE_TEST": "false"}
+           "TARGET": target, "STACK": stack, "LHPC_REF": LHPC_REF, "SMOKE_TEST": "false",
+           "RETRY_DELAY": "0"}
     r = subprocess.run(["bash", str(root / "builders" / entry)], env=env, capture_output=True, text=True, timeout=60)
     return r, (log.read_text().splitlines() if log.exists() else []), root
 
@@ -102,9 +103,9 @@ CLONE = "git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi
 
 
 @pytest.mark.parametrize("target, machine, codename, archive, calls", [
-    ("aarch64-trixie", "aarch64", "trixie", (ARCHIVE, True), ["apt-get update -qq", BASE, "apt-get update -qq", CLONE]),
-    ("amd64-trixie", "x86_64", "trixie", (None, False), ["apt-get update -qq", BASE, CLONE]),
-    ("amd64-resolute", "x86_64", "resolute", (None, False), ["apt-get update -qq", BASE, CLONE]),
+    ("aarch64-trixie", "aarch64", "trixie", (ARCHIVE, True), ["apt-get update -qq", BASE, "apt-get update -qq", *[CLONE] * 3]),
+    ("amd64-trixie", "x86_64", "trixie", (None, False), ["apt-get update -qq", BASE, *[CLONE] * 3]),
+    ("amd64-resolute", "x86_64", "resolute", (None, False), ["apt-get update -qq", BASE, *[CLONE] * 3]),
 ])
 def test_the_build_entry_checks_the_target_then_adds_the_archive_for_the_pi_only(tmp_path, target, machine, codename,
                                                                                  archive, calls):

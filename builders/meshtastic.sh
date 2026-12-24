@@ -16,7 +16,7 @@ COMMIT="${SOURCE_COMMIT:-$M_PIN}"
 echo "meshtastic: $M_REMOTE @ $COMMIT -> $M_PATH"
 
 echo "==> Clone source"
-git clone --quiet "$M_REMOTE" "$ROOT/$M_PATH"
+retry 3 git clone --quiet "$M_REMOTE" "$ROOT/$M_PATH"
 git -C "$ROOT/$M_PATH" fetch --quiet origin "$COMMIT" 2>/dev/null || true
 git -C "$ROOT/$M_PATH" -c advice.detachedHead=false checkout --quiet "$COMMIT"
 HEAD="$(git -C "$ROOT/$M_PATH" rev-parse HEAD)"

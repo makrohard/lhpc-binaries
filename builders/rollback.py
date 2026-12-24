@@ -41,6 +41,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
@@ -59,31 +60,37 @@ def canon(entry: dict) -> str:
     return json.dumps(entry, sort_keys=True, separators=(",", ":"))
 
 
+READ_WAITS = (5, 10)      # seconds before the second and third try of a read; an upload has one try
+
+
 class Release:
     """The rolling release, through `gh`. The one seam the tests replace."""
 
     def __init__(self, repo: str, tag: str):
         self.repo, self.tag = repo, tag
 
-    def _gh(self, *args: str, binary: bool = False):
-        r = subprocess.run(["gh", *args], capture_output=True, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
-        return r.stdout if binary else r.stdout.decode()
+    def _gh(self, *args: str, waits: tuple = ()) -> bytes:
+        for wait in (*waits, None):
+            r = subprocess.run(["gh", *args], capture_output=True, check=False)
+            if r.returncode == 0:
+                return r.stdout
+            if wait is None:
+                raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
+            time.sleep(wait)
 
     def asset_names(self) -> list:
         out = self._gh("release", "view", self.tag, "--json", "assets", "--jq",
-                       ".assets[].name")
-        return out.split()
+                       ".assets[].name", waits=READ_WAITS)
+        return out.decode().split()
 
     def read_asset(self, name: str) -> bytes:
-        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{self.tag}"))
+        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{self.tag}", waits=READ_WAITS))
         try:
             asset_id = next(a["id"] for a in meta["assets"] if a["name"] == name)
         except StopIteration:
             raise FileNotFoundError(name) from None
         return self._gh("api", "-H", "Accept: application/octet-stream",
-                        f"repos/{self.repo}/releases/assets/{asset_id}", binary=True)
+                        f"repos/{self.repo}/releases/assets/{asset_id}", waits=READ_WAITS)
 
     def upload(self, path: Path) -> None:
         self._gh("release", "upload", self.tag, str(path), "--clobber")
