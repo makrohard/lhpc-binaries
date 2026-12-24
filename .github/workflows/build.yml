@@ -1,15 +1,16 @@
-# One-click binary builder — hardened three-job pipeline.
+# One-click binary builder: build, runtime-test, source-check (meshcom only), publish.
 #
 # Security model (audit-driven):
 #   * The BUILD job executes untrusted upstream build systems. It runs with contents: read,
 #     a credential-free checkout (persist-credentials: false), and the container sees ONLY
 #     read-only builder scripts/keyrings plus a separate writable /out — never .git, never a
 #     writable checkout, never a token. Result leaves via a GitHub Actions artifact.
-#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN Trixie with ONLY the declared
-#     runtime_deps installed (the build container is full of toolchains and proves nothing).
+#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN container of the target with ONLY the
+#     declared runtime_deps installed (the build container is full of toolchains and proves nothing).
+#   * The SOURCE-CHECK job rebuilds the meshcom artifact's QEMU offline from its source companion.
 #   * The PUBLISH job is the only one with contents: write. It re-checks out this repo at the
 #     exact workflow SHA, validates + re-hashes everything it received, NEVER executes anything
-#     from the artifact, publishes content-addressed assets, and uploads index.json LAST under
+#     from the artifact, publishes content-addressed assets, and uploads the index LAST under
 #     a single GLOBAL concurrency group (serialized across all stacks).
 #   * Dispatch inputs reach scripts only as environment variables (step `env:`), never pasted
 #     into a `run:` script.

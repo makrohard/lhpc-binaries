@@ -3,7 +3,8 @@
 # artifact directory as $1, NEVER executes anything from it, and publishes:
 #   1. the CONTENT-ADDRESSED tarball  <stack>-<sha256>.tar.zst   (immutable — never clobbered)
 #   2. the provenance text            <stack>-<sha256>.provenance.txt
-#   3. SHA256SUMS + index.json LAST   (the pointer switch)
+#   3. the index LAST (the pointer switch): index-v3.json, or SHA256SUMS + index.json, as the
+#      lhpc_ref manifest names it
 # under the single rolling release, serialized across ALL stacks by the workflow's global
 # `publish` concurrency group. Old assets are retained for in-flight readers.
 set -euo pipefail
