@@ -1,0 +1,38 @@
+# Make waiting builds public, after the test lab has passed them. build-binary uploads a build and leaves its index
+# entry in `waiting-<run id>.json`; this moves the entries of the named runs into index-v3.json in one upload.
+#
+# It shares the publisher's GLOBAL `publish` concurrency group, so it cannot interleave with a publish or a rollback.
+name: publish-waiting
+run-name: "publish waiting ${{ inputs.runs }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "The build-binary run ids to make public, separated by blanks (e.g. 20481234567 20481234999)"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: publish            # the SAME group the publisher serializes on
+  cancel-in-progress: false
+
+jobs:
+  publish-waiting:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the builder repo at the exact workflow SHA (credential-free)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Move the waiting entries into index-v3.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ github.event.inputs.runs }}
+        run: python3 builders/publish_waiting.py
