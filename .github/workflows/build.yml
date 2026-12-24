@@ -5,8 +5,9 @@
 #     a credential-free checkout (persist-credentials: false), and the container sees ONLY
 #     read-only builder scripts/keyrings plus a separate writable /out — never .git, never a
 #     writable checkout, never a token. Result leaves via a GitHub Actions artifact.
-#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN container of the target with ONLY the
-#     declared runtime_deps installed (the build container is full of toolchains and proves nothing).
+#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN container of the target with the
+#     declared runtime_deps and the test harness's own tools (the build container is full of toolchains
+#     and proves nothing); meshtastic-web has a smoke test of its own there (builders/web-smoke.sh).
 #   * The SOURCE-CHECK job rebuilds the meshcom artifact's QEMU offline from its source companion.
 #   * The PUBLISH job is the only one with contents: write. It re-checks out this repo at the
 #     exact workflow SHA, validates + re-hashes everything it received, NEVER executes anything

@@ -49,10 +49,12 @@ Four jobs: 2 and 3 run after 1, 4 only when all three are green:
    the artifact (`smoke_test=false` produces a build-only diagnostic that can never be
    published). Result leaves as a workflow artifact (links and special files are dropped first).
 2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
-   build toolchain installs ONLY the declared `runtime_deps`, extracts the tarball into a clean root,
+   build toolchain installs the declared `runtime_deps` and the test harness's own tools (a library
+   that only the harness brought in fails the test), extracts the tarball into a clean root,
    checks the full ELF dependency closure (an `aarch64-trixie` daemon must link lgpio: one built
    without it runs the USB sticks only), and runs the SAME smoke test again — proving the artifact
-   runs on a clean box of the target, not just in the build environment.
+   runs on a clean box of the target, not just in the build environment. The web client has no
+   `runtime_deps` and a smoke test of its own ([meshtastic-web](#meshtastic-web-index-v3json-only)).
 3. **source-check** — meshcom only (the other stacks skip its steps): rebuilds the QEMU source companion
    (see [Licenses](#licenses--attribution)) offline and boots the artifact's own firmware on the result.
 4. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
@@ -124,7 +126,8 @@ commit and container digest it was produced from.
 ## Updating a binary
 Actions → **build-binary** → Run workflow → pick the `stack` and the `target`, paste an **exact 40-hex
 loraham-pi-control commit SHA** as `lhpc_ref` (the immutable recipe a publishing build is built
-from), optionally set `source_commit`, and Run. That's it — no controller change, no manifest edit,
+from), for a native stack optionally set `source_commit`, and Run (the web client:
+[meshtastic-web](#meshtastic-web-index-v3json-only)). That's it — no controller change, no manifest edit,
 no keys.
 
 `lhpc_ref` is **required** and, for a build that publishes, must be a full commit SHA — the recipe
