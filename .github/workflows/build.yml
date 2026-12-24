@@ -224,6 +224,7 @@ jobs:
     concurrency:
       group: publish            # ONE global group — all stacks serialize here
       cancel-in-progress: false
+      queue: max                # by default GitHub keeps ONE waiting job and cancels it when the next one comes
     steps:
       - name: Checkout builder repo at the exact workflow SHA (credential-free)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5

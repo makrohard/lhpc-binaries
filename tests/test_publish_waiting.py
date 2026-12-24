@@ -188,3 +188,14 @@ def test_the_workflow_passes_the_run_ids_and_shares_the_publishers_group():
     text = (ROOT / ".github" / "workflows" / "publish-waiting.yml").read_text()
     assert "RUN_IDS: ${{ github.event.inputs.runs }}" in text and "run: python3 builders/publish_waiting.py" in text
     assert re.search(r"^concurrency:\n  group: publish\b.*\n  cancel-in-progress: false$", text, re.M)
+
+
+def test_every_job_of_the_publish_group_waits_its_turn():
+    """Three targets of one package can end together. Without `queue: max` GitHub keeps one waiting job per group
+    and cancels it when the next one comes, and a single member without it cancels the others' waiting jobs."""
+    settings = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for indent, rest in re.findall(r"^( *)group: publish\b.*\n((?:\1\S.*\n)*)", path.read_text(), re.M):
+            settings[path.name] = re.findall(r"^ *([\w-]+): (\S+)", rest, re.M)
+    want = [("cancel-in-progress", "false"), ("queue", "max")]
+    assert settings == {name: want for name in ("build.yml", "publish-waiting.yml", "rollback.yml")}
