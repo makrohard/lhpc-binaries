@@ -15,6 +15,8 @@ from lib_index import (INDEX_V3_MAX_BYTES, index_name, inputs_map, load_index_v3
                        merge_v3, v3_size_error, validate_entry_v3)
 
 REPO = "o/r"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry_key_vectors.json")) as _fh:
+    WEB = next(v["entry"] for v in json.load(_fh)["vectors"] if v["stack"] == "meshtastic-web")
 
 
 def _entry(n, pin="b" * 40, inputs=None, sid="meshtastic"):
@@ -165,49 +167,57 @@ def test_inputs_come_only_from_the_components_the_artifact_covers():
     assert inputs_map(recording_components(st), ["f" * 64])[1] == ""
 
 
-# ---- publish.sh's merge step: the history it reads before it writes ----
+# ---- publish.sh's last part: the index it reads, and the one file it writes ----
 
 PUBLISH_SH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "builders", "publish.sh")
 FAKE_GH = """#!/usr/bin/env python3
-import os, sys
+import os, shutil, sys
 a = sys.argv[1:]
 if a[:2] == ["release", "view"]:
     print(os.environ["FAKE_ASSETS"])
 elif a[0] == "api" and a[1].endswith("/releases/tags/binaries"):
-    print('{"assets": [{"name": "index-v3.json", "id": 5}]}')
+    print('{"assets": [{"name": "%s", "id": 5}]}' % os.environ["INDEX_NAME"])
 elif a[0] == "api" and a[-1].endswith("/releases/assets/5"):
     sys.stdout.write(open(os.environ["FAKE_INDEX"]).read())
+elif a[:3] == ["release", "upload", "binaries"]:
+    shutil.copy(a[3], os.environ["FAKE_RELEASED"])
 else:
     sys.exit("fake gh: unexpected " + repr(a))
 """
 
 
-def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3")):
-    """publish.sh's own merge block (the heredoc after the asset upload), run against a fake `gh`
-    that lists `assets` and serves `live` as index-v3.json. The script before it clones the
-    controller, so only this block is run offline; its text is read from publish.sh itself."""
+def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json"):
+    """publish.sh's own last part (all after the asset upload), run against a fake `gh` that lists `assets`, serves
+    `live` as `index` and copies an upload to `released/`. The script before it clones the controller, so only this
+    part is run offline; its text is read from publish.sh itself."""
     import subprocess
     text = open(PUBLISH_SH).read()
-    head = 'python3 - "$REPO" "$REL" "$FRAG" <<\'PY\'\n'
+    head = 'echo "uploaded asset verified"\n'
     assert text.count(head) == 1
-    block = text.split(head)[1].split("\nPY\n")[0]
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "gh").write_text(FAKE_GH)
     (tmp_path / "bin" / "gh").chmod(0o755)
     (tmp_path / "live.json").write_text(json.dumps(live))
-    frag = {k: v for k, v in _entry(7, sid="meshcom").items() if k not in ("inputs", "published_at")}
-    (tmp_path / "frag.json").write_text(json.dumps(dict(frag, stack="meshcom", **(frag_extra or {}))))
-    (tmp_path / "dist-inputs.json").write_text(json.dumps(_entry(7)["inputs"]))
-    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "EXPECTED_STACK": "meshcom",
-           "INDEX_NAME": "index-v3.json", "FAKE_ASSETS": "\n".join(assets),
-           "FAKE_INDEX": str(tmp_path / "live.json"),
+    (tmp_path / "released").mkdir()
+    entry = WEB if stack == "meshtastic-web" else _entry(7, sid=stack)
+    frag = {k: v for k, v in entry.items() if k not in ("inputs", "published_at", "build_run")}
+    (tmp_path / "frag.json").write_text(json.dumps(dict(frag, stack=stack, **(frag_extra or {}))))
+    (tmp_path / "dist-inputs.json").write_text(json.dumps(entry["inputs"]))
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "EXPECTED_STACK": stack, "STACK": stack,
+           "INDEX_NAME": index, "FAKE_ASSETS": "\n".join(assets), "FNAME": entry["filename"],
+           "REPO": REPO, "REL": "binaries", "FRAG": str(tmp_path / "frag.json"),
+           "FAKE_INDEX": str(tmp_path / "live.json"), "FAKE_RELEASED": str(tmp_path / "released"),
            "BUILDERS_DIR": os.path.join(os.path.dirname(PUBLISH_SH))}
     if run is not None:      # a runner always sets both; None = a publish outside Actions
         env.update(GITHUB_RUN_ID=run[0], GITHUB_RUN_ATTEMPT=run[1])
-    return subprocess.run([sys.executable, "-", REPO, "binaries", str(tmp_path / "frag.json")],
-                          input=block, env=env, cwd=tmp_path, capture_output=True, text=True,
-                          timeout=30)
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", text.split(head)[1]], env=env, cwd=tmp_path,
+                          capture_output=True, text=True, timeout=30)
+
+
+def _released(tmp_path):
+    """The files the publish uploaded: {name: content}."""
+    return {p.name: json.loads(p.read_text()) for p in (tmp_path / "released").iterdir() if p.suffix == ".json"}
 
 
 def test_a_release_without_its_history_fails_the_publish_instead_of_starting_an_empty_one(
@@ -216,16 +226,40 @@ def test_a_release_without_its_history_fails_the_publish_instead_of_starting_an_
     replaced every stack's history with one entry. The first index of a release is made by hand."""
     out = _merge_step(tmp_path, ["meshcom-x.tar.zst", "index.json"], {})
     assert out.returncode != 0 and "has no index-v3.json" in out.stderr
-    assert not (tmp_path / "dist-index.json").exists()
+    assert _released(tmp_path) == {}
 
 
-def test_a_listed_history_keeps_every_other_stack(tmp_path):
+def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
+    """Boxes install what index-v3.json lists; a build no test lab has seen only goes into its run's own file."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live)
     assert out.returncode == 0, out.stderr
-    written = json.loads((tmp_path / "dist-index.json").read_text())["stacks"]
-    assert written["meshtastic"] == live["stacks"]["meshtastic"]
-    assert [e["sha256"] for e in written["meshcom"]] == [f"{7:064x}"]
+    released = _released(tmp_path)
+    assert list(released) == ["waiting-4242.json"]
+    waiting, err = load_index_v3(released["waiting-4242.json"])
+    assert err == "" and [(s, [e["sha256"] for e in es]) for s, es in waiting["stacks"].items()] \
+        == [("meshcom", [f"{7:064x}"])]
+
+
+def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):
+    """The web client's whole check is in its own build, so nothing waits for it."""
+    live = _publish({"schema": 3, "stacks": {}}, _entry(1))
+    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, stack="meshtastic-web")
+    assert out.returncode == 0, out.stderr
+    released = _released(tmp_path)
+    assert list(released) == ["index-v3.json"]
+    stacks = released["index-v3.json"]["stacks"]
+    assert stacks["meshtastic"] == live["stacks"]["meshtastic"]
+    assert [e["sha256"] for e in stacks["meshtastic-web"]] == [WEB["sha256"]]
+
+
+def test_a_publish_for_an_older_controller_still_switches_index_json(tmp_path):
+    """Only index-v3 has a waiting file: a manifest that names index.json is published as before."""
+    out = _merge_step(tmp_path, ["index.json"], {"schema": 2, "stacks": {}}, index="index.json")
+    assert out.returncode == 0, out.stderr
+    released = _released(tmp_path)
+    assert sorted(released) == ["index.json", "index.prev.json"]
+    assert released["index.json"]["stacks"]["meshcom"]["sha256"] == f"{7:064x}"
 
 
 # ---- build_run: which workflow run (id + attempt) published an entry ----
@@ -236,10 +270,7 @@ def test_the_published_entry_names_its_run_and_attempt(tmp_path):
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, run=("4242", "3"))
     assert out.returncode == 0, out.stderr
-    written = json.loads((tmp_path / "dist-index.json").read_text())
-    assert written["stacks"]["meshcom"][0]["build_run"] == "4242.3"
-    assert load_index_v3(written)[1] == ""
-    assert "build_run" not in written["stacks"]["meshtastic"][0]   # a kept entry is not rewritten
+    assert _released(tmp_path)["waiting-4242.json"]["stacks"]["meshcom"][0]["build_run"] == "4242.3"
 
 
 def test_the_fragment_cannot_name_its_own_run(tmp_path):
@@ -248,15 +279,14 @@ def test_the_fragment_cannot_name_its_own_run(tmp_path):
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live,
                       frag_extra={"build_run": "1.1"}, run=("4242", "3"))
     assert out.returncode == 0, out.stderr
-    written = json.loads((tmp_path / "dist-index.json").read_text())
-    assert written["stacks"]["meshcom"][0]["build_run"] == "4242.3"
+    assert _released(tmp_path)["waiting-4242.json"]["stacks"]["meshcom"][0]["build_run"] == "4242.3"
 
 
 def test_a_publish_without_its_run_fails(tmp_path):
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, run=None)
     assert out.returncode != 0 and "GITHUB_RUN_ID" in out.stderr
-    assert not (tmp_path / "dist-index.json").exists()
+    assert _released(tmp_path) == {}
 
 
 def test_a_publish_without_its_run_stops_before_anything_is_fetched_or_uploaded(tmp_path):
