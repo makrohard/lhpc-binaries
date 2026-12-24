@@ -142,14 +142,20 @@ smoke_bridge() {
   if grep -q -- '--max-power' <<<"$help"; then maxp=(--max-power 10); fi
   local blog; blog="$(mktemp)"
   "$bridge" --backend fake --bind 127.0.0.1 --port "$bport" "${maxp[@]}" >"$blog" 2>&1 &
-  local bpid=$!
-  sleep 2
+  local bpid=$! serves=0
+  # It must be genuinely serving on its TCP port — bash /dev/tcp, no extra tooling. A loaded machine may
+  # need more than a moment to start it, so it is asked for up to 30 s, while the bridge runs.
+  for _ in $(seq 1 60); do
+    kill -0 "$bpid" 2>/dev/null || break
+    if (exec 3<>/dev/tcp/127.0.0.1/"$bport") 2>/dev/null; then serves=1; break; fi
+    sleep 0.5
+  done
+  sleep 1          # and it is still up a moment later
   if ! kill -0 "$bpid" 2>/dev/null; then
     echo "=== bridge log ==="; cat "$blog" >&2
     echo "FAIL: bridge exited during startup" >&2; exit 7
   fi
-  # It must be genuinely serving on its TCP port — bash /dev/tcp, no extra tooling.
-  if ! (exec 3<>/dev/tcp/127.0.0.1/"$bport") 2>/dev/null; then
+  if [ "$serves" != 1 ]; then
     kill -KILL "$bpid" 2>/dev/null || true
     echo "=== bridge log ==="; cat "$blog" >&2
     echo "FAIL: bridge not accepting TCP on :$bport" >&2; exit 8

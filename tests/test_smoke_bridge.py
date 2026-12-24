@@ -32,16 +32,20 @@ FAKE = textwrap.dedent('''\
         print("error: --max-power is required (the TX power ceiling, dBm)", file=sys.stderr); sys.exit(2)
     if not new and "--max-power" in args:
         print("error: unknown option --max-power", file=sys.stderr); sys.exit(2)
-    # Like the bridge, it serves on the port --port names; unlike it, it binds nothing: it serves on the
-    # listening socket the test holds and hands it (FAKE_FD), so no port is ever released before use.
+    # Like the bridge, it serves on the port --port names, from here on; unlike it, it binds nothing: it listens
+    # on the bound socket the test holds and hands it (FAKE_FD), so no port is ever released before use.
     sock = socket.socket(fileno=int(os.environ["FAKE_FD"]))
     if int(args[args.index("--port") + 1]) != sock.getsockname()[1]:
         print("FAKE: --port is not the given socket's", file=sys.stderr); sys.exit(9)
-    time.sleep(300)                        # the smoke kills it; outlive its 2 s startup look
+    time.sleep(float(os.environ["FAKE_START_S"]))      # a slow start: nothing accepts on the port yet
+    if os.environ["FAKE_BRIDGE"] == "dies":
+        sys.exit(3)
+    sock.listen()
+    time.sleep(300)                        # the smoke kills it
     ''')
 
 
-def _smoke(tmp_path, version):
+def _smoke(tmp_path, version, start_s=0):
     root = tmp_path / "root"
     fake = root / "src" / "meshcom-loraham-bridge" / "build" / "meshcom-loraham-bridge"
     fake.parent.mkdir(parents=True)
@@ -50,8 +54,8 @@ def _smoke(tmp_path, version):
     record = tmp_path / "args"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        sock.listen()
         env = {**os.environ, "FAKE_BRIDGE": version, "FAKE_ARGS": str(record), "FAKE_FD": str(sock.fileno()),
+               "FAKE_START_S": str(start_s),
                "SMOKE_BRIDGE_PORT": str(sock.getsockname()[1]), "TMPDIR": str(tmp_path)}
         r = subprocess.run(["bash", str(SMOKE), "meshcom-bridge", str(root)], env=env, capture_output=True,
                            text=True, timeout=60, pass_fds=(sock.fileno(),), stdin=subprocess.DEVNULL)
@@ -72,3 +76,24 @@ def test_the_bridge_starts_with_the_ceiling_exactly_when_its_help_names_it(tmp_p
         assert argv[argv.index("--max-power"):] == ceiling, argv       # the ceiling at the end, 10 dBm
     else:
         assert "--max-power" not in argv, argv                         # an older bridge would refuse it
+
+
+def test_a_bridge_that_needs_a_while_to_serve_is_waited_for(tmp_path):
+    r, starts = _smoke(tmp_path, "0.3.0", start_s=4)
+    assert r.returncode == 0 and len(starts) == 1, r.stdout + r.stderr
+
+
+def test_a_bridge_that_never_serves_fails_the_smoke(tmp_path, monkeypatch):
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    (shims / "sleep").write_text("#!/bin/sh\nexit 0\n")                  # the smoke's own waits take no time
+    (shims / "sleep").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}:{os.environ['PATH']}")
+    r, starts = _smoke(tmp_path, "0.3.0", start_s=300)
+    assert r.returncode == 8 and "FAIL: bridge not accepting TCP" in r.stderr, r.stdout + r.stderr
+
+
+def test_a_bridge_that_exits_before_it_serves_fails_the_smoke(tmp_path):
+    r, starts = _smoke(tmp_path, "dies")
+    assert r.returncode == 7 and "FAIL: bridge exited during startup" in r.stderr, r.stdout + r.stderr
+    assert len(starts) == 1
