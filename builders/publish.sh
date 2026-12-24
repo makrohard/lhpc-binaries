@@ -3,8 +3,8 @@
 # artifact directory as $1, NEVER executes anything from it, and publishes:
 #   1. the CONTENT-ADDRESSED tarball  <stack>-<sha256>.tar.zst   (immutable — never clobbered)
 #   2. the provenance text            <stack>-<sha256>.provenance.txt
-#   3. the index LAST (the pointer switch): index-v3.json, or SHA256SUMS + index.json, as the
-#      lhpc_ref manifest names it
+#   3. the index LAST: SHA256SUMS + index.json (the pointer switch). In index-v3.json only the web client goes
+#      live here; every other stack's entry waits in waiting-<run id>.json for builders/publish_waiting.py.
 # under the single rolling release, serialized across ALL stacks by the workflow's global
 # `publish` concurrency group. Old assets are retained for in-flight readers.
 set -euo pipefail
@@ -283,7 +283,11 @@ retry 3 gh release download "$REL" --pattern "$FNAME" --dir "$VDIR" --clobber
 echo "$SHA  $VDIR/$FNAME" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded asset digest mismatch" >&2; exit 4; }
 echo "uploaded asset verified"
 
-echo "==> Merge into ${INDEX_NAME} (authenticated read, fail-hard); index uploaded LAST"
+# The one file no box reads: this run's entry, held back until the test lab has passed it.
+WAITING=""
+if [ "$INDEX_NAME" = index-v3.json ] && [ "$STACK" != meshtastic-web ]; then WAITING="waiting-${GITHUB_RUN_ID}.json"; fi
+export WAITING
+echo "==> Merge into ${WAITING:-$INDEX_NAME} (authenticated read of ${INDEX_NAME}, fail-hard); index uploaded LAST"
 python3 - "$REPO" "$REL" "$FRAG" <<'PY'
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
@@ -348,6 +352,8 @@ if v3:
     err = v3_size_error(text)
     if err:
         sys.exit("FAIL: " + err + " -- refusing to publish")
+    if os.environ["WAITING"]:       # an index of this one entry
+        text = json.dumps(merge_v3({"schema": SCHEMA_V3, "stacks": {}}, stack, frag), indent=2, sort_keys=True)
     open("dist-index.json", "w").write(text)
     sys.exit(0)
 
@@ -369,6 +375,12 @@ with open("dist-SHA256SUMS", "w") as fh:
         fh.write(e["sha256"] + "  " + e["filename"] + "\n")
 print(json.dumps(idx, indent=2))
 PY
+if [ -n "$WAITING" ]; then
+  mv dist-index.json "$WAITING"
+  gh release upload "$REL" "$WAITING" --clobber      # a re-run of this run replaces its own
+  echo "waiting: ${FNAME} is in release '$REL', its entry in $WAITING (index-v3 unchanged; publish-waiting makes it public)"
+  exit 0
+fi
 if [ "$INDEX_NAME" = index-v3.json ]; then
   mv dist-index.json index-v3.json
   gh release upload "$REL" index-v3.json --clobber   # the pointer switch — LAST

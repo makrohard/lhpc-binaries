@@ -33,6 +33,7 @@ directory`).
 
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
+- `.github/workflows/publish-waiting.yml` — makes builds public that the test lab has passed (Waiting builds, below).
 - `builders/` — the per-stack build recipes (run inside the target's digest-pinned container).
 - Binaries themselves are **GitHub Release assets** (not in the git tree), listed in `index.json`
   (the Pi's entry per stack, for controllers that still read it) and `index-v3.json` (every target's entries, newest first).
@@ -62,11 +63,27 @@ Four jobs: 2 and 3 run after 1, 4 only when all three are green:
    the artifact), re-derives the provenance from LHPC in a venv that installs only LHPC's
    hash-locked `requirements.txt`, uploads the **content-addressed** asset
    `<stack>-<sha256>.tar.zst` (immutable, old assets retained) plus a plain-text provenance file
-   (for meshcom the QEMU source companion goes up first), and uploads the index LAST as the
-   pointer switch: the one the `lhpc_ref` manifest's `[stack.binary] index_url` names,
-   `index.json` (saving the one it replaces as `index.prev.json`) or `index-v3.json`. A
-   transient index-read failure aborts the publish — it can never wipe the other stacks'
-   entries.
+   (for meshcom the QEMU source companion goes up first), and uploads the index LAST: the one the
+   `lhpc_ref` manifest's `[stack.binary] index_url` names.
+   `index.json` is switched at once (the one it replaces is saved as `index.prev.json`). For
+   `index-v3.json` the build waits first (next section); only a meshtastic-web client is public at once,
+   its whole check is in its build. A transient index-read failure aborts the publish — it can never
+   wipe the other stacks' entries.
+
+## Waiting builds: public only after the test lab
+A build for `index-v3.json` is uploaded, but its entry goes into `waiting-<run id>.json` in the same release: an
+index-v3 of that one entry. No controller reads that file, so no box installs the build yet. By hand:
+
+1. **build-binary** (one run per stack and target); note the run ids.
+2. In loraham-pi-control, **testlab** on the LHPC commit they were built from, with `release_verify` and `waiting` =
+   the run ids: it installs exactly these builds (a PC build: `pc_verify` instead). It covers meshcom and
+   meshtastic; the lab simulates the daemon, so a daemon build is not checked there.
+3. Green: **publish-waiting** here with `runs` = the same ids. It moves all entries into `index-v3.json` in one
+   upload with `published_at` = now, reads the index back and deletes the files. A run without a waiting file or a
+   public entry, a missing or changed artifact, or a later build of the same stack and target that is public already
+   stops it with nothing changed. A repeat is safe.
+
+A build that fails in the lab needs nothing: its file stays unread.
 
 ## index.json (schema 2)
 `{schema: 2, stacks: {<stack>: {filename, url, sha256, size, built_from,
@@ -86,11 +103,11 @@ A v3 publish does not touch `index.json`, `SHA256SUMS` or `index.prev.json`.
   meshcom: `meshcom-qemu`; daemon: none, `{}`); a component outside `covers`, such as the web
   client, is not in the artifact and is not a key. More than one such component, or another
   number of sidecars in the artifact, refuses the publish.
-- `published_at`: UTC `YYYY-MM-DDTHH:MM:SSZ`.
+- `published_at`: UTC `YYYY-MM-DDTHH:MM:SSZ`, the time it went into this index.
 - `build_run`: `"<run id>.<run attempt>"` of the publishing workflow run (from the runner's
   `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`). Optional: entries published before it have none.
 
-A **composition** is (`target`, `components`, `inputs`, and the web client's `channel`). A publish puts its entry first; an older
+A **composition** is (`target`, `components`, `inputs`, and the web client's `channel`). An entry that goes public is put first; an older
 entry of the same composition (a rebuild) is replaced, every other composition is kept. The
 history is never cut by a count, and assets are never deleted. One entry is 1 to 2 KB; the
 controller reads at most 1 MiB, and a publish that would grow the file past that is refused.
@@ -130,8 +147,9 @@ commit and container digest it was produced from.
 Actions → **build-binary** → Run workflow → pick the `stack` and the `target`, paste an **exact 40-hex
 loraham-pi-control commit SHA** as `lhpc_ref` (the immutable recipe a publishing build is built
 from), for a native stack optionally set `source_commit`, and Run (the web client:
-[meshtastic-web](#meshtastic-web-index-v3json-only)). That's it — no controller change, no manifest edit,
-no keys.
+[meshtastic-web](#meshtastic-web-index-v3json-only)). No controller change, no manifest edit, no keys. A build for
+`index-v3.json` then waits: the test lab and publish-waiting make it public (see Waiting builds). A meshtastic-web
+client is public at once.
 
 `lhpc_ref` is **required** and, for a build that publishes, must be a full commit SHA — the recipe
 is pinned into the artifact's provenance. A branch/tag is accepted **only** with `smoke_test=false`,
