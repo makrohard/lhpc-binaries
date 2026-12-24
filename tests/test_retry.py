@@ -17,8 +17,9 @@ sys.path.insert(0, str(BUILDERS))
 import rollback  # noqa: E402
 
 
-def _no_git_config(tmp_path):
-    return {"HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+def _clean_env(tmp_path):
+    """The whole environment of a command here, so no git setting of the host reaches it."""
+    return {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _run(tmp_path, script, stub="", fails=0):
@@ -32,7 +33,7 @@ def _run(tmp_path, script, stub="", fails=0):
         (bin_ / stub).chmod(0o755)
     r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + script], stdin=subprocess.DEVNULL, capture_output=True,
                        text=True, timeout=30,
-                       env={"PATH": f"{bin_}:{os.environ['PATH']}", "RETRY_DELAY": "0", **_no_git_config(tmp_path)})
+                       env=_clean_env(tmp_path) | {"PATH": f"{bin_}:{os.environ['PATH']}", "RETRY_DELAY": "0"})
     return r, len(count.read_text().splitlines()) if count.exists() else 0
 
 
@@ -43,7 +44,7 @@ def test_retry_stops_at_the_first_success_and_gives_up_after_the_third_try(tmp_p
 
 
 def test_a_pinned_clone_survives_one_failed_download(tmp_path):
-    src, env = tmp_path / "src", os.environ | _no_git_config(tmp_path)
+    src, env = tmp_path / "src", _clean_env(tmp_path)
     git = ["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run(["git", "init", "-q", str(src)], check=True, env=env)
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True, env=env)
@@ -69,14 +70,15 @@ def test_the_read_back_of_an_upload_survives_a_broken_off_download(tmp_path, nam
 
 @pytest.fixture
 def gh_calls(monkeypatch):
-    """`gh_calls(fails)`: the first `fails` calls of gh fail; returns the subcommands and the waits seen."""
-    def play(fails):
+    """`gh_calls(*answers)`: what each call of gh prints, None for a call that fails; one call more is an error.
+    Returns the subcommands and the waits seen."""
+    def play(*answers):
         calls, slept = [], []
 
         def run(argv, **_kw):
+            answer = answers[len(calls)]
             calls.append(argv[1:3])
-            failed = len(calls) <= fails
-            return subprocess.CompletedProcess(argv, int(failed), b"index.json\n", b"broke off" if failed else b"")
+            return subprocess.CompletedProcess(argv, int(answer is None), answer or b"", b"broke off")
         monkeypatch.setattr(rollback.subprocess, "run", run)
         monkeypatch.setattr("time.sleep", slept.append)
         return calls, slept
@@ -84,34 +86,40 @@ def gh_calls(monkeypatch):
 
 
 def test_a_rollback_reads_the_release_again_after_a_failed_read(gh_calls):
-    calls, slept = gh_calls(2)
+    calls, slept = gh_calls(None, None, b"index.json\n")
     assert rollback.Release("o/r", "binaries").asset_names() == ["index.json"]
     assert len(calls) == 3 and slept == [5, 10]
 
 
+def test_a_rollback_downloads_an_asset_again_after_a_failed_download(gh_calls):
+    calls, slept = gh_calls(b'{"assets": [{"name": "index.json", "id": 7}]}', None, b"the index")
+    assert rollback.Release("o/r", "binaries").read_asset("index.json") == b"the index"
+    assert len(calls) == 3 and slept == [5]
+
+
 def test_a_rollback_gives_up_a_read_after_the_third_try(gh_calls):
-    calls, _ = gh_calls(9)
+    calls, _ = gh_calls(None, None, None)
     with pytest.raises(RuntimeError, match="broke off"):
         rollback.Release("o/r", "binaries").read_asset("index.json")
     assert len(calls) == 3
 
 
 def test_a_rollback_uploads_once(gh_calls):
-    calls, slept = gh_calls(1)
+    calls, slept = gh_calls(None)
     with pytest.raises(RuntimeError, match="broke off"):
         rollback.Release("o/r", "binaries").upload(Path("index.json"))
     assert calls == [["release", "upload"]] and slept == []
 
 
-@pytest.mark.parametrize("answer, rc, out", [('{"tag_name": "v2.8.0"}', 0, "v2.8.0\n"), ("", 7, "")])
-def test_the_newest_web_release_is_read_from_a_whole_answer(tmp_path, answer, rc, out):
+@pytest.mark.parametrize("status, out", [(0, "v2.8.0\n"), (18, "")])      # 18: curl's transfer broke off
+def test_the_newest_web_release_is_read_from_a_whole_answer(tmp_path, status, out):
     text = (BUILDERS / "meshtastic-web.sh").read_text()
     body = re.search(r"^latest_release\(\) \{.*?^\}$", text, re.M | re.S)
     assert body, "the web builder has no latest_release"
-    curl = f"""curl() {{ while [ "$1" != -o ]; do shift; done; [ -n '{answer}' ] || {{ printf '{{"tag' > "$2"; return 7; }}
-printf '%s' '{answer}' > "$2"; }}\n"""
-    r, _ = _run(tmp_path, f'WORK="{tmp_path}"\n{curl}{body[0]}\nlatest_release')
-    assert (r.returncode, r.stdout) == (rc, out), r.stderr
+    curl = f"""curl() {{ while [ "$1" != -o ]; do shift; done; echo '{{"tag_name": "v2.8.0"}}' > "$2"; return {status}; }}\n"""
+    # Called as the builder calls it: inside $( ), where bash does not stop at a failed command by itself.
+    r, _ = _run(tmp_path, f'WORK="{tmp_path}"\n{curl}{body[0]}\nV="$(latest_release)"\necho "$V"')
+    assert (r.returncode, r.stdout) == (status, out), r.stderr
 
 
 DOWNLOAD = re.compile(r"\bgit\b[^|;&]*\b(clone|fetch|ls-remote)\b|\bcurl\b|\bwget\b|\bgh release download\b"
