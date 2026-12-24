@@ -6,8 +6,9 @@ passed the build, this puts the entries of every named run into index-v3.json in
 now (a controller installs the entry with the latest one), reads the index back and deletes the files.
 
 Nothing is changed unless every named run can be moved. A run whose entry is public already is done, so a repeat
-is safe. A file that cannot be deleted afterwards is only reported: nothing reads it. It refuses when a later run's build of the same stack and target is public: the older build would become
-the newest. It never executes anything from an artifact and runs under the publisher's `publish` concurrency group.
+is safe. A file that cannot be deleted afterwards is only reported: nothing reads it. It refuses when a later run's
+build of the same stack and target is public: the older build would become the newest. It never executes anything from an
+artifact and runs under the publisher's `publish` concurrency group.
 
 Env: RUN_IDS (the build-binary run ids, separated by blanks), GITHUB_REPOSITORY, RELEASE_TAG (default "binaries")
 """
