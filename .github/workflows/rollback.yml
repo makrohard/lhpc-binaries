@@ -36,6 +36,7 @@ permissions: {}
 concurrency:
   group: publish            # the SAME group the publisher serializes on
   cancel-in-progress: false
+  queue: max
 
 jobs:
   rollback:
