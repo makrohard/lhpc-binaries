@@ -38,7 +38,7 @@ directory`).
   (the Pi's entry per stack, for controllers that still read it) and `index-v3.json` (every target's entries, newest first).
 
 ## How a binary is produced
-Four jobs; each needs the ones before it:
+Four jobs: 2 and 3 run after 1, 4 only when all three are green:
 
 1. **build** — GitHub's native runner of the target's CPU (arm64 or x64), compiling inside a digest-pinned
    **`debian:trixie`** or **`ubuntu:26.04`** container. The container executes UNTRUSTED upstream build systems, so it
@@ -92,7 +92,7 @@ A **composition** is (`target`, `components`, `inputs`, and the web client's `ch
 entry of the same composition (a rebuild) is replaced, every other composition is kept. The
 history is never cut by a count, and assets are never deleted. One entry is 1 to 2 KB; the
 controller reads at most 1 MiB, and a publish that would grow the file past that is refused.
-Entries leave it only by `withdraw-v3` (see [Rolling back](#rolling-back)).
+Any other entry leaves it only by `withdraw-v3` (see [Rolling back](#rolling-back)).
 A release without `index-v3.json` refuses the publish (an empty history would replace every
 stack's entries); a release's first one is uploaded by hand.
 
