@@ -172,16 +172,24 @@ def test_inputs_come_only_from_the_components_the_artifact_covers():
 PUBLISH_SH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "builders", "publish.sh")
 FAKE_GH = """#!/usr/bin/env python3
-import os, shutil, sys
+import os, pathlib, shutil, sys
 a = sys.argv[1:]
+new, live = pathlib.Path(os.environ["FAKE_RELEASED"]), pathlib.Path(os.environ["FAKE_INDEX"])
+files = {5: os.environ["INDEX_NAME"], **{100 + i: p.name for i, p in enumerate(sorted(new.iterdir()))}}
+if not live.exists():
+    del files[5]
 if a[:2] == ["release", "view"]:
     print(os.environ["FAKE_ASSETS"])
 elif a[0] == "api" and a[1].endswith("/releases/tags/binaries"):
-    print('{"assets": [{"name": "%s", "id": 5}]}' % os.environ["INDEX_NAME"])
+    print('{"assets": [%s]}' % ", ".join('{"name": "%s", "id": %d}' % (n, i) for i, n in files.items()))
+elif a[:3] == ["api", "-X", "DELETE"] and a[3].endswith("/releases/assets/5"):
+    live.unlink()
+elif a[:3] == ["api", "-X", "PATCH"] and not live.exists():
+    (new / files[int(a[3].rpartition("/")[2])]).rename(new / a[5].removeprefix("name="))
 elif a[0] == "api" and a[-1].endswith("/releases/assets/5"):
-    sys.stdout.write(open(os.environ["FAKE_INDEX"]).read())
+    sys.stdout.write(live.read_text())
 elif a[:3] == ["release", "upload", "binaries"]:
-    shutil.copy(a[3], os.environ["FAKE_RELEASED"])
+    shutil.copy(a[3], new)
 else:
     sys.exit("fake gh: unexpected " + repr(a))
 """
@@ -229,6 +237,13 @@ def test_a_release_without_its_history_fails_the_publish_instead_of_starting_an_
     assert _released(tmp_path) == {}
 
 
+def test_an_index_json_left_beside_its_name_is_not_replaced_by_an_empty_one(tmp_path):
+    """A release without index.json starts one, but not while the complete one is there as `new-index.json`."""
+    out = _merge_step(tmp_path, ["index-v3.json", "new-index.json"], {}, index="index.json")
+    assert out.returncode != 0 and "new-index.json" in out.stderr
+    assert _released(tmp_path) == {}
+
+
 def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
     """Boxes install what index-v3.json lists; a build no test lab has seen only goes into its run's own file."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
@@ -247,7 +262,7 @@ def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, stack="meshtastic-web")
     assert out.returncode == 0, out.stderr
     released = _released(tmp_path)
-    assert list(released) == ["index-v3.json"]
+    assert list(released) == ["index-v3.json"] and not (tmp_path / "live.json").exists()
     stacks = released["index-v3.json"]["stacks"]
     assert stacks["meshtastic"] == live["stacks"]["meshtastic"]
     assert [e["sha256"] for e in stacks["meshtastic-web"]] == [WEB["sha256"]]

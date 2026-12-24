@@ -335,9 +335,10 @@ if name in names.stdout.split():
     # copy of the previous pointer that survives the switch below.
     if not v3:
         open("dist-index-prev.json", "wb").write(raw.stdout)
-elif v3:
-    sys.exit("FAIL: release %s has no %s -- refusing to publish into an empty history (a "
-             "release's first one is created by hand)" % (rel, name))
+elif v3 or "new-" + name in names.stdout.split():
+    sys.exit("FAIL: release %s has no %s -- refusing to publish into an empty history (a release's first one is "
+             "created by hand; for one that a broken switch left as new-%s see README, Rolling back)"
+             % (rel, name, name))
 if v3:
     # The HISTORY: this entry first, an older build of the same composition replaced, every
     # other composition kept. index.json, SHA256SUMS and index.prev.json are not touched.
@@ -383,7 +384,7 @@ if [ -n "$WAITING" ]; then
 fi
 if [ "$INDEX_NAME" = index-v3.json ]; then
   mv dist-index.json index-v3.json
-  gh release upload "$REL" index-v3.json --clobber   # the pointer switch — LAST
+  python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" index-v3.json   # the pointer switch — LAST
   echo "published ${FNAME} to release '$REL' (index-v3 switched)"
   exit 0
 fi
@@ -396,5 +397,5 @@ if [ -f dist-index-prev.json ]; then
   gh release upload "$REL" index.prev.json --clobber
 fi
 gh release upload "$REL" SHA256SUMS --clobber
-gh release upload "$REL" index.json --clobber      # the pointer switch — LAST
+python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" index.json        # the pointer switch — LAST
 echo "published ${FNAME} to release '$REL' (index switched)"

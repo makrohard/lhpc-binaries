@@ -1,5 +1,5 @@
 """A download that breaks off is tried again: `builders/retry.sh`, its use in the clones and in the publish
-step's read-back, the reads of a rollback, and that no builder script downloads without it."""
+step's read-back, the reads of release.py, and that no builder script downloads without it."""
 from __future__ import annotations
 
 import os
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILDERS = ROOT / "builders"
 sys.path.insert(0, str(BUILDERS))
 
-import rollback  # noqa: E402
+import release  # noqa: E402
 
 
 def _clean_env(tmp_path):
@@ -79,36 +79,37 @@ def gh_calls(monkeypatch):
             answer = answers[len(calls)]
             calls.append(argv[1:3])
             return subprocess.CompletedProcess(argv, int(answer is None), answer or b"", b"broke off")
-        monkeypatch.setattr(rollback.subprocess, "run", run)
+        monkeypatch.setattr(release.subprocess, "run", run)
         monkeypatch.setattr("time.sleep", slept.append)
         return calls, slept
     return play
 
 
-def test_a_rollback_reads_the_release_again_after_a_failed_read(gh_calls):
-    calls, slept = gh_calls(None, None, b"index.json\n")
-    assert rollback.Release("o/r", "binaries").asset_names() == ["index.json"]
+def test_the_list_of_files_is_read_again_after_a_failed_read(gh_calls):
+    calls, slept = gh_calls(None, None, b'{"assets": [{"name": "index.json", "id": 7}]}')
+    assert release.Release("o/r", "binaries").asset_names() == ["index.json"]
     assert len(calls) == 3 and slept == [5, 10]
 
 
-def test_a_rollback_downloads_an_asset_again_after_a_failed_download(gh_calls):
+def test_a_file_is_downloaded_again_after_a_failed_download(gh_calls):
     calls, slept = gh_calls(b'{"assets": [{"name": "index.json", "id": 7}]}', None, b"the index")
-    assert rollback.Release("o/r", "binaries").read_asset("index.json") == b"the index"
+    assert release.Release("o/r", "binaries").read_asset("index.json") == b"the index"
     assert len(calls) == 3 and slept == [5]
 
 
-def test_a_rollback_gives_up_a_read_after_the_third_try(gh_calls):
+def test_a_read_is_given_up_after_the_third_try(gh_calls):
     calls, _ = gh_calls(None, None, None)
     with pytest.raises(RuntimeError, match="broke off"):
-        rollback.Release("o/r", "binaries").read_asset("index.json")
+        release.Release("o/r", "binaries").read_asset("index.json")
     assert len(calls) == 3
 
 
-def test_a_rollback_uploads_once(gh_calls):
+def test_an_upload_has_one_try(gh_calls, tmp_path):
+    (tmp_path / "index.json").write_text("{}")
     calls, slept = gh_calls(None)
     with pytest.raises(RuntimeError, match="broke off"):
-        rollback.Release("o/r", "binaries").upload(Path("index.json"))
-    assert calls == [["release", "upload"]] and slept == []
+        release.Release("o/r", "binaries").upload(tmp_path / "index.json")
+    assert [c[0] for c in calls] == ["release"] and slept == []
 
 
 @pytest.mark.parametrize("status, out", [(0, "v2.8.0\n"), (18, "")])      # 18: curl's transfer broke off
