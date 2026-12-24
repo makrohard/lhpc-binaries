@@ -151,6 +151,16 @@ It runs in the publisher's own concurrency group and refuses rather than guesses
 
 Nothing from an artifact is executed: names, bytes and hashes only.
 
+An index is replaced by a new file beside it: `new-<name>` goes up first, then the live file is deleted and the
+new one renamed. A run that ends between those two calls leaves only `new-<name>`, and every later publish refuses.
+That file is complete; give it its name (here `index-v3.json`):
+
+```bash
+R=repos/makrohard/lhpc-binaries/releases
+ID=$(gh api $R/tags/binaries --jq '.assets[] | select(.name == "new-index-v3.json").id')
+gh api -X PATCH $R/assets/$ID -f name=index-v3.json
+```
+
 `mode` = `withdraw-v3` removes entries from `index-v3.json` instead, each named by its exact key
 in `keys_json` (`{"<stack>": [[filename, sha256, fp, comp], …]}`, the release bot's `entry_key`:
 `fp`/`comp` = the first 16 hex of the sha256 of the entry's / its composition's canonical JSON;

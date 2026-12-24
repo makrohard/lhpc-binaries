@@ -25,7 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
 from lib_index import merge_v3, v3_size_error  # noqa: E402
-from rollback import INDEX_V3, Release, validated_v3  # noqa: E402
+from release import Release  # noqa: E402
+from rollback import INDEX_V3, validated_v3  # noqa: E402
 
 
 def run_of(entry: dict) -> int:
