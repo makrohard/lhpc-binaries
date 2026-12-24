@@ -153,13 +153,17 @@ Nothing from an artifact is executed: names, bytes and hashes only.
 
 An index is replaced by a new file beside it: `new-<name>` goes up first, then the live file is deleted and the
 new one renamed. A run that ends between those two calls leaves only `new-<name>`, and every later publish refuses.
-That file is complete; give it its name (here `index-v3.json`):
+Until it has its name (here `index-v3.json`), no box can install or update a binary. The third command must print
+`3` and a number for each stack; then the last one repairs the release:
 
 ```bash
 R=repos/makrohard/lhpc-binaries/releases
-ID=$(gh api $R/tags/binaries --jq '.assets[] | select(.name == "new-index-v3.json").id')
+ID=$(gh api $R/tags/binaries --jq '.assets[] | select(.name == "new-index-v3.json" and .state == "uploaded").id')
+gh api -H "Accept: application/octet-stream" $R/assets/$ID | jq -c '.schema, (.stacks | map_values(length))'
 gh api -X PATCH $R/assets/$ID -f name=index-v3.json
 ```
+
+Without such a file the live index is still there: run the publish again.
 
 `mode` = `withdraw-v3` removes entries from `index-v3.json` instead, each named by its exact key
 in `keys_json` (`{"<stack>": [[filename, sha256, fp, comp], …]}`, the release bot's `entry_key`:
