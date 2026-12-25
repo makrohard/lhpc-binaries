@@ -248,6 +248,15 @@ gh release view "$REL" >/dev/null 2>&1 || \
   gh release create "$REL" --title "lhpc binaries (rolling)" \
     --notes "Per-stack aarch64/Trixie binaries. Consumed via index.json (schema 2, sha256-verified, content-addressed assets)." \
     --latest=false
+# Complete files only: an upload that breaks off can leave its name behind (state "starter"). The repeat replaces that.
+HAVE="$(gh release view "$REL" --json assets --jq '.assets[] | select(.state == "uploaded").name')"
+put() {   # <file>: into the release, unless it is there: its name is its content
+  if grep -qxF "$(basename "$1")" <<< "$HAVE"; then
+    echo "$(basename "$1") already published"
+  else
+    gh release upload "$REL" "$1" --clobber
+  fi
+}
 
 if [ "$STACK" = meshcom ]; then
   # GPLv2 §3: the artifact ships QEMU, so its complete corresponding source must be published with it.
@@ -259,22 +268,14 @@ if [ "$STACK" = meshcom ]; then
   [ "$QSRC" = "meshcom-qemu-source-$QSHA.tar.zst" ] || { echo "FAIL: $QSRC is not named by its sha256" >&2; exit 4; }
   tar --zstd -xOf "$OUT/$FNAME" --wildcards './build/tool-cache/qemu-xtensa/*/qemu/share/doc/qemu/SOURCE' \
     | grep -qF "$QSRC" || { echo "FAIL: the artifact's QEMU SOURCE note does not name $QSRC" >&2; exit 4; }
-  if gh release view "$REL" --json assets --jq '.assets[].name' | grep -qx "$QSRC"; then
-    echo "source $QSRC already published"
-  else
-    gh release upload "$REL" "${srcs[0]}"
-  fi
+  put "${srcs[0]}"
   QV="$(mktemp -d)"; retry 3 gh release download "$REL" --pattern "$QSRC" --dir "$QV" --clobber
   echo "$QSHA  $QV/$QSRC" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded source digest mismatch" >&2; exit 4; }
   echo "source companion verified"
 fi
 
 echo "==> Upload the immutable asset (skip when the identical digest already exists)"
-if gh release view "$REL" --json assets --jq '.assets[].name' | grep -qx "$FNAME"; then
-  echo "asset $FNAME already published (content-addressed — identical by name)"
-else
-  gh release upload "$REL" "$OUT/$FNAME"
-fi
+put "$OUT/$FNAME"
 gh release upload "$REL" "$OUT/$PROV_NAME" --clobber
 
 echo "==> Verify the uploaded asset digest (download-back, hash)"
