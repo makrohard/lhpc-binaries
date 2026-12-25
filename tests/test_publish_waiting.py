@@ -18,16 +18,17 @@ sys.path.insert(0, str(ROOT / "builders"))
 
 import publish_waiting as pw  # noqa: E402
 from lib_index import INDEX_V3_MAX_BYTES, validate_entry_v3  # noqa: E402
+from release import Release  # noqa: E402
 
 PI, PC = "aarch64-trixie", "amd64-trixie"
 INDEX = "index-v3.json"
 
 
-def _entry(sid, run, target=PI, pin="b", at="2026-12-01T00:00:00Z"):
+def _entry(sid, run, target=PI, pin="b", at="2026-12-01T00:00:00Z", release="o/r/releases/download/binaries"):
     """(entry, artifact bytes) of the build `run` made, a valid schema-3 entry; run None = one without `build_run`."""
     blob = f"{sid} {target} {run} {pin}".encode()
     sha = hashlib.sha256(blob).hexdigest()
-    e = {"filename": f"{sid}-{sha}.tar.zst", "url": f"https://x/{sid}-{sha}.tar.zst", "sha256": sha,
+    e = {"filename": f"{sid}-{sha}.tar.zst", "url": f"https://github.com/{release}/{sid}-{sha}.tar.zst", "sha256": sha,
          "size": len(blob), "built_from": pin * 40, "components": {sid: pin * 40}, "lhpc_commit": "c" * 40,
          "builder_commit": "d" * 40, "target": target, "os": "trixie", "container_digest": "x", "runtime_deps": [],
          "smoke": {"mode": "mandatory", "result": "passed"}, "extract_to": "runtime-root", "inputs": {},
@@ -38,22 +39,29 @@ def _entry(sid, run, target=PI, pin="b", at="2026-12-01T00:00:00Z"):
     return e, blob
 
 
-class FakeRelease:
-    """The rolling release: `public` {stack: [entry]}, one waiting file per (stack, entry, bytes) of `waiting`."""
+class FakeRelease(Release):
+    """The rolling release: `public` {stack: [entry]}, one waiting file per (stack, entry, bytes) of `waiting`. A
+    package goes to `binaries-2` when its entry says so; without one there is no such release."""
 
     def __init__(self, public, waiting):
-        self.assets = {INDEX: json.dumps({"schema": 3, "stacks": public}).encode()}
+        super().__init__("o/r", "binaries")
+        self.assets, self.second = {INDEX: json.dumps({"schema": 3, "stacks": public}).encode()}, {}
         for sid, (entry, blob) in waiting:
             run = entry["build_run"].partition(".")[0]
             self.assets[f"waiting-{run}.json"] = json.dumps({"schema": 3, "stacks": {sid: [entry]}}).encode()
-            self.assets[entry["filename"]] = blob
+            (self.second if "/binaries-2/" in entry["url"] else self.assets)[entry["filename"]] = blob
         self.uploads, self.frozen, self.locked = [], False, False
 
     def asset_names(self):
         return sorted(self.assets)
 
-    def read_asset(self, name):
-        return self.assets[name]
+    def read_asset(self, name, tag=""):
+        files = self.second if tag == "binaries-2" else self.assets
+        if tag == "binaries-2" and not files:
+            raise RuntimeError(f"gh api releases/tags/{tag} failed: HTTP 404")
+        if name not in files:
+            raise FileNotFoundError(name)
+        return files[name]
 
     def upload(self, path):
         self.uploads.append(path.name)
@@ -144,7 +152,22 @@ def test_an_artifact_that_is_not_the_entrys_is_refused(monkeypatch, artifact):
         del rel.assets[entry["filename"]]
     else:
         rel.assets[entry["filename"]] = good[::-1]      # the same size
-    _refused(monkeypatch, rel, "11", "missing from the release or does not match")
+    _refused(monkeypatch, rel, "11", "is missing" if artifact == "gone" else "does not match")
+
+
+def test_one_move_takes_packages_from_both_releases(monkeypatch):
+    first = _entry("daemon", 11)
+    second = _entry("meshcom", 12, release="o/r/releases/download/binaries-2")
+    rel = FakeRelease({}, [("daemon", first), ("meshcom", second)])
+    assert _run(monkeypatch, rel, "11 12") == 0
+    assert [rel.stacks()[s][0]["url"] for s in ("daemon", "meshcom")] == [first[0]["url"], second[0]["url"]]
+
+
+@pytest.mark.parametrize("release", ["o/r/releases/download/binaries-3", "x/r/releases/download/binaries"])
+def test_a_package_at_a_foreign_address_is_refused(monkeypatch, release):
+    """Also when the file is in the rolling release: a box loads the `url`."""
+    rel = FakeRelease({}, [("daemon", _entry("daemon", 11, release=release))])
+    _refused(monkeypatch, rel, "11", "not in one of our releases")
 
 
 def test_a_file_that_holds_another_runs_entry_is_refused(monkeypatch):

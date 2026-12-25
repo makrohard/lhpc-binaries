@@ -34,7 +34,7 @@ def run_of(entry: dict) -> int:
     return int(entry.get("build_run", "0").partition(".")[0])
 
 
-def _waiting_entry(run: int, release: Release, names: list) -> tuple:
+def _waiting_entry(run: int, release: Release) -> tuple:
     """(stack, entry) of the run's waiting file, its artifact present and unchanged; else SystemExit."""
     name = f"waiting-{run}.json"
     stacks = validated_v3(release.read_asset(name), name)["stacks"]
@@ -42,9 +42,12 @@ def _waiting_entry(run: int, release: Release, names: list) -> tuple:
     if len(found) != 1 or run_of(found[0][1]) != run:
         raise SystemExit(f"FAIL: {name} does not hold exactly one entry of run {run}")
     entry = found[0][1]
-    blob = release.read_asset(entry["filename"]) if entry["filename"] in names else b""
+    try:
+        blob = release.read_package(entry)
+    except FileNotFoundError:
+        raise SystemExit(f"FAIL: {name}: {entry['url']} is missing, or not in one of our releases") from None
     if hashlib.sha256(blob).hexdigest() != entry["sha256"] or len(blob) != entry["size"]:
-        raise SystemExit(f"FAIL: {name}: {entry['filename']} is missing from the release or does not match its entry")
+        raise SystemExit(f"FAIL: {name}: {entry['filename']} does not match its entry")
     return found[0]
 
 
@@ -59,7 +62,7 @@ def publish_waiting(runs: set, release: Release, now: str) -> list:
                 report.append(f"run {run}: public already")
                 continue
             raise SystemExit(f"FAIL: run {run} has no waiting-{run}.json and no public entry -- nothing was changed")
-        sid, entry = _waiting_entry(run, release, names)
+        sid, entry = _waiting_entry(run, release)
         if any(e.get("build_run") == entry["build_run"] for e in live["stacks"].get(sid, [])):
             report.append(f"run {run}: public already")
             continue
