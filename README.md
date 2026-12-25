@@ -82,7 +82,8 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
 3. Green: **publish-waiting** here with `runs` = the same ids. It moves all entries into `index-v3.json` in one
    upload with `published_at` = now, reads the index back and deletes the files. A run without a waiting file or a
    public entry, a missing or changed artifact, or a later build of the same stack and target that is public already
-   stops it with nothing changed. A repeat is safe.
+   stops it with nothing changed; a repeat changes nothing either. Do not run a tested build again before it is
+   public: the new attempt takes the place of the tested one in its waiting file.
 
 A build that fails in the lab needs nothing: its file stays unread.
 
@@ -180,8 +181,8 @@ Nothing from an artifact is executed: names, bytes and hashes only.
 
 An index is replaced by a new file beside it: `new-<name>` goes up first, then the live file is deleted and the
 new one renamed. A run that ends between those two calls leaves only `new-<name>`, and every later publish refuses.
-Until it has its name (here `index-v3.json`), no box can install or update a binary. The third command must print
-`3` and a number for each stack; then the last one repairs the release:
+Until it has its name (here `index-v3.json`), no box with LHPC 0.12.11 or later can install or update a binary. The
+third command must print `3` and a number for each stack; then the last one repairs the release:
 
 ```bash
 R=repos/makrohard/lhpc-binaries/releases
