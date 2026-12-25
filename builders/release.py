@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The rolling release, through `gh`: list, read, replace and delete its files.
+"""The rolling release, through `gh`: list, read, replace and delete its files; read a package in its own release.
 
     release.py <repo> <tag> <file>     put <file> into the release, replacing the one of that name
 
@@ -16,6 +16,13 @@ import sys
 import time
 from pathlib import Path
 
+# The releases that hold packages. The index and the waiting files are in the rolling release, `binaries`.
+PACKAGE_RELEASES = ("binaries", "binaries-2")
+
+
+def package_url(repo: str, tag: str, filename: str) -> str:
+    return f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+
 
 class Release:
     """The one seam the tests of rollback.py and publish_waiting.py replace."""
@@ -29,20 +36,28 @@ class Release:
             raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
         return r.stdout if binary else r.stdout.decode()
 
-    def _ids(self) -> dict:
-        """{name: asset id} of every file in the release."""
-        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{self.tag}"))
+    def _ids(self, tag: str = "") -> dict:
+        """{name: asset id} of every file in the release (or in the release `tag`)."""
+        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{tag or self.tag}"))
         return {a["name"]: a["id"] for a in meta["assets"]}
 
     def asset_names(self) -> list:
         return list(self._ids())
 
-    def read_asset(self, name: str) -> bytes:
-        ids = self._ids()
+    def read_asset(self, name: str, tag: str = "") -> bytes:
+        ids = self._ids(tag)
         if name not in ids:
             raise FileNotFoundError(name)
         return self._gh("api", "-H", "Accept: application/octet-stream",
                         f"repos/{self.repo}/releases/assets/{ids[name]}", binary=True)
+
+    def read_package(self, entry: dict) -> bytes:
+        """The package of an index entry, from the release its `url` names. FileNotFoundError when that is none of
+        PACKAGE_RELEASES or does not have the file."""
+        for tag in PACKAGE_RELEASES:
+            if entry["url"] == package_url(self.repo, tag, entry["filename"]):
+                return self.read_asset(entry["filename"], tag)
+        raise FileNotFoundError(entry["url"])
 
     def upload(self, path: Path) -> None:
         """Put `path` into the release under its own name. The live file goes only when the new one is complete."""

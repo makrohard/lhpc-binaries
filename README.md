@@ -146,7 +146,8 @@ It runs in the publisher's own concurrency group and refuses rather than guesses
 - the live entry must be the one the caller says it published — otherwise someone published in
   between, and that is reported as a **conflict**, never overwritten;
 - the entry it restores must pass the same validator a publish passes, its artifact must still
-  exist, and its bytes must hash to the recorded sha256;
+  exist in the release its `url` names, `binaries` or `binaries-2`, and its bytes must hash to the
+  recorded sha256;
 - the index is read back after the switch and compared, so an upload that did not take effect
   is never reported as a successful rollback.
 

@@ -77,7 +77,6 @@ def rollback(stacks: list, snapshot: dict, expect: dict, release: Release) -> li
     """Restore `stacks` from `snapshot`. Returns one report line per stack. Raises SystemExit
     on any refusal — nothing is uploaded unless every named stack can be restored."""
     live = _validated(release.read_asset(INDEX), "the live index")
-    names = set(release.asset_names())
     report, changes = [], {}
 
     for sid in stacks:
@@ -98,10 +97,11 @@ def rollback(stacks: list, snapshot: dict, expect: dict, release: Release) -> li
                 f"live={canon(live_entry)[:160] if live_entry else 'absent'}")
 
         fname = snap_entry["filename"]
-        if fname not in names:
-            raise SystemExit(f"FAIL: {sid}: the artifact {fname} is no longer published — "
-                             "it cannot be restored")
-        blob = release.read_asset(fname)
+        try:
+            blob = release.read_package(snap_entry)
+        except FileNotFoundError:
+            raise SystemExit(f"FAIL: {sid}: the artifact {snap_entry['url']} is no longer published, or "
+                             "not in one of our releases — it cannot be restored") from None
         got = hashlib.sha256(blob).hexdigest()
         if got != snap_entry["sha256"] or len(blob) != snap_entry["size"]:
             raise SystemExit(f"FAIL: {sid}: {fname} does not match the snapshot "

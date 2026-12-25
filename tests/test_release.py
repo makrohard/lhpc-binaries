@@ -101,3 +101,19 @@ def test_a_switch_that_never_works_names_the_complete_file_it_leaves(new_index, 
     with pytest.raises(RuntimeError, match=f"new-{NAME} is complete"):
         hub.upload(new_index)
     assert hub.files == left
+
+
+@pytest.mark.parametrize("tag, asset", [("binaries", "1"), ("binaries-2", "2")])
+def test_a_package_is_read_in_the_release_its_url_names(monkeypatch, tag, asset):
+    """Both releases have a file of that name. Only the named one is asked: `binaries-2` may not exist yet."""
+    asked = []
+
+    def gh(self, *args, binary=False):
+        asked.append(args[-1])
+        if "/tags/" in args[-1]:
+            return json.dumps({"assets": [{"name": "p", "id": {"binaries": 1, "binaries-2": 2}[args[-1].split("/")[-1]]}]})
+        return args[-1].encode()
+    monkeypatch.setattr(release_mod.Release, "_gh", gh)
+    entry = {"filename": "p", "url": f"https://github.com/o/r/releases/download/{tag}/p"}
+    assert release_mod.Release("o/r", "binaries").read_package(entry) == f"repos/o/r/releases/assets/{asset}".encode()
+    assert asked[:-1] == [f"repos/o/r/releases/tags/{tag}"]

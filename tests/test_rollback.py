@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import lib_index  # noqa: E402
 import rollback as rollback_mod  # noqa: E402
+from release import Release  # noqa: E402
 from rollback import canon, rollback  # noqa: E402
 
 SHA_A = hashlib.sha256(b"artifact-A").hexdigest()
@@ -26,9 +27,9 @@ SHA_B = hashlib.sha256(b"artifact-B").hexdigest()
 SHA_C = hashlib.sha256(b"artifact-C").hexdigest()
 
 
-def _entry(sid, sha, blob, lhpc="c" * 40):
+def _entry(sid, sha, blob, lhpc="c" * 40, release="o/r/releases/download/binaries"):
     return {"filename": f"{sid}-{sha}.tar.zst",
-            "url": f"https://github.com/o/r/releases/download/binaries/{sid}-{sha}.tar.zst",
+            "url": f"https://github.com/{release}/{sid}-{sha}.tar.zst",
             "sha256": sha, "size": len(blob), "built_from": "x",
             "components": {sid: "b" * 40},
             "lhpc_commit": lhpc, "builder_commit": "d" * 40, "target": "aarch64-trixie",
@@ -37,22 +38,27 @@ def _entry(sid, sha, blob, lhpc="c" * 40):
             "extract_to": "runtime-root"}
 
 
-class FakeRelease:
-    """The rolling release as a name -> bytes store. `frozen` models an upload that silently
-    does not take effect, which the read-back must catch."""
+class FakeRelease(Release):
+    """The rolling release as a name -> bytes store, `second` = the files of `binaries-2` (None: there is
+    no such release yet). `frozen` models an upload that silently does not take effect, which the
+    read-back must catch."""
 
-    def __init__(self, assets: dict, frozen: bool = False):
-        self.assets = dict(assets)
+    def __init__(self, assets: dict, frozen: bool = False, second=None):
+        super().__init__("o/r", "binaries")
+        self.assets, self.second = dict(assets), second
         self.frozen = frozen
         self.uploaded = []
 
     def asset_names(self):
         return sorted(self.assets)
 
-    def read_asset(self, name):
-        if name not in self.assets:
+    def read_asset(self, name, tag=""):
+        files = {"": self.assets, "binaries": self.assets, "binaries-2": self.second}[tag]
+        if files is None:
+            raise RuntimeError(f"gh api releases/tags/{tag} failed: HTTP 404")
+        if name not in files:
             raise FileNotFoundError(name)
-        return self.assets[name]
+        return files[name]
 
     def upload(self, path):
         self.uploaded.append(path.name)
@@ -122,6 +128,27 @@ def test_a_missing_artifact_cannot_be_restored():
     with pytest.raises(SystemExit) as exc:
         rollback(["meshtastic"], snapshot, {"meshtastic": NEW_MT}, rel)
     assert "no longer published" in str(exc.value)
+    assert rel.uploaded == []
+
+
+def test_one_undo_restores_packages_from_both_releases():
+    """Each is read where its own `url` says, also when the file list of the rolling release has no such name."""
+    second = _entry("meshcom", SHA_B, b"artifact-B", release="o/r/releases/download/binaries-2")
+    snapshot = _index({"meshtastic": OLD_MT, "meshcom": second})
+    live = _index({"meshtastic": NEW_MT, "meshcom": NEW_MC})
+    rel = FakeRelease(_store(live, ARTIFACTS), second={second["filename"]: b"artifact-B"})
+    rollback(["meshtastic", "meshcom"], snapshot, {}, rel)
+    assert json.loads(rel.assets["index.json"]) == snapshot
+
+
+@pytest.mark.parametrize("release", ["o/r/releases/download/binaries-3", "x/r/releases/download/binaries",
+                                     "o/r/releases/download/binaries-2"], ids=["foreign", "other repo", "not there"])
+def test_an_entry_whose_package_is_not_where_its_url_says_is_never_restored(release):
+    """The same file in the rolling release does not make up for it: a box loads the `url`."""
+    entry = _entry("meshtastic", SHA_A, b"artifact-A", release=release)
+    rel = FakeRelease(_store(_index({"meshtastic": NEW_MT}), ARTIFACTS), second={})
+    with pytest.raises(SystemExit, match="is no longer published, or not in one of our releases"):
+        rollback(["meshtastic"], _index({"meshtastic": entry}), {}, rel)
     assert rel.uploaded == []
 
 
