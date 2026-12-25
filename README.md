@@ -42,7 +42,8 @@ directory`).
    concurrency group. It re-validates and RE-HASHES everything (never executing anything from
    the artifact), re-derives the provenance from LHPC in a venv that installs only LHPC's
    hash-locked `requirements.txt`, uploads the **content-addressed** asset
-   `<stack>-<sha256>.tar.zst` (immutable, old assets retained) plus a plain-text provenance file,
+   `<stack>-<sha256>.tar.zst` (immutable, old assets retained) plus a plain-text provenance file
+   to the package release (Package releases, below),
    and uploads the index LAST: the one the `lhpc_ref` manifest's `[stack.binary] index_url` names.
    `index.json` is switched at once (the one it replaces is saved as `index.prev.json`). For
    `index-v3.json` the build waits first (next section); only a meshtastic-web client is public at once,
@@ -50,7 +51,7 @@ directory`).
    wipe the other stacks' entries.
 
 ## Waiting builds: public only after the test lab
-A build for `index-v3.json` is uploaded, but its entry goes into `waiting-<run id>.json` in the same release: an
+A build for `index-v3.json` is uploaded, but its entry goes into `waiting-<run id>.json` in the release `binaries`: an
 index-v3 of that one entry. No controller reads that file, so no box installs the build yet. By hand:
 
 1. **build-binary** (one run per stack and target); note the run ids.
@@ -65,6 +66,16 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
    public: the new attempt takes the place of the tested one in its waiting file.
 
 A build that fails in the lab needs nothing: its file stays unread.
+
+## Package releases
+GitHub takes 1000 files per release. The index files and the waiting files are in the release `binaries`. A package is in
+the release its entry's `url` names, `binaries` or `binaries-2`, with its provenance and, for meshcom, the source of QEMU
+beside it. New packages go to `binaries`: `PKG_REL` in [builders/publish.sh](builders/publish.sh). The first publish into
+a release that does not exist creates it, and from 900 files on each publish prints a warning in its run. Nothing is
+moved or deleted, so every package stays valid when `PKG_REL` changes, forth or back.
+
+The names are a fixed list, `PACKAGE_RELEASES` in [builders/release.py](builders/release.py); anything else is refused.
+LHPC's test lab and the release bot have the same list. A further release goes into all three before `PKG_REL` names it.
 
 ## index.json (schema 2)
 `{schema: 2, stacks: {<stack>: {filename, url, sha256, size, built_from,

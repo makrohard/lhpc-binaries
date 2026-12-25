@@ -5,8 +5,9 @@
 #   2. the provenance text            <stack>-<sha256>.provenance.txt
 #   3. the index LAST: SHA256SUMS + index.json (the pointer switch). In index-v3.json only the web client goes
 #      live here; every other stack's entry waits in waiting-<run id>.json for builders/publish_waiting.py.
-# under the single rolling release, serialized across ALL stacks by the workflow's global
-# `publish` concurrency group. Old assets are retained for in-flight readers.
+# The index and the waiting files go to the rolling release, packages and what belongs to them to PKG_REL. Publishes are
+# serialized across ALL stacks by the workflow's global `publish` concurrency group. Old assets are retained for
+# in-flight readers.
 set -euo pipefail
 
 # A dev web commit must be a commit on upstream main: an ancestor of it, as main may have moved since the
@@ -19,7 +20,8 @@ web_commit_on_main() {   # <git dir> <upstream url> <commit>
 }
 
 OUT="${1:?artifact dir}"
-REL="binaries"
+REL="binaries"            # the index and the waiting files
+PKG_REL="binaries"        # new packages, each with its provenance and source file (README, Package releases)
 REPO="${GITHUB_REPOSITORY}"
 
 shopt -s nullglob
@@ -242,18 +244,25 @@ headless_deps_check "publish:${STACK}" "${RTDEPS[@]:-}" || exit 6
 PROV_NAME="${STACK}-${SHA}.provenance.txt"
 cp "$OUT/${STACK}.provenance.txt" "$OUT/$PROV_NAME"
 
-echo "==> Ensure the rolling release exists"
-gh release view "$REL" >/dev/null 2>&1 || \
-  gh release create "$REL" --title "lhpc binaries (rolling)" \
-    --notes "Per-stack aarch64/Trixie binaries. Consumed via index.json (schema 2, sha256-verified, content-addressed assets)." \
+echo "==> Ensure the package release exists"
+python3 -c 'import os, sys
+sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
+from release import PACKAGE_RELEASES
+sys.exit(sys.argv[1] not in PACKAGE_RELEASES)' "$PKG_REL" \
+  || { echo "FAIL: $PKG_REL is not one of the package releases in release.py, so nothing would find its packages" >&2; exit 4; }
+gh release view "$PKG_REL" >/dev/null 2>&1 || \
+  gh release create "$PKG_REL" --title "lhpc packages ($PKG_REL)" \
+    --notes "Packages for LHPC, each with its provenance and source file. LHPC finds them through index-v3.json in the release $REL." \
     --latest=false
 # Complete files only: an upload that breaks off can leave its name behind (state "starter"). The repeat replaces that.
-HAVE="$(gh release view "$REL" --json assets --jq '.assets[] | select(.state == "uploaded").name')"
-put() {   # <file>: into the release, unless it is there: its name is its content
+HAVE="$(gh release view "$PKG_REL" --json assets --jq '.assets[] | select(.state == "uploaded").name')"
+N="$(wc -l <<< "$HAVE")"
+[ "$N" -lt 900 ] || echo "::warning::release $PKG_REL has $N files, GitHub takes 1000: move on (README, Package releases)"
+put() {   # <file>: into the package release, unless it is there: its name is its content
   if grep -qxF "$(basename "$1")" <<< "$HAVE"; then
     echo "$(basename "$1") already published"
   else
-    gh release upload "$REL" "$1" --clobber
+    gh release upload "$PKG_REL" "$1" --clobber
   fi
 }
 
@@ -268,18 +277,18 @@ if [ "$STACK" = meshcom ]; then
   tar --zstd -xOf "$OUT/$FNAME" --wildcards './build/tool-cache/qemu-xtensa/*/qemu/share/doc/qemu/SOURCE' \
     | grep -qF "$QSRC" || { echo "FAIL: the artifact's QEMU SOURCE note does not name $QSRC" >&2; exit 4; }
   put "${srcs[0]}"
-  QV="$(mktemp -d)"; gh release download "$REL" --pattern "$QSRC" --dir "$QV"
+  QV="$(mktemp -d)"; gh release download "$PKG_REL" --pattern "$QSRC" --dir "$QV"
   echo "$QSHA  $QV/$QSRC" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded source digest mismatch" >&2; exit 4; }
   echo "source companion verified"
 fi
 
 echo "==> Upload the immutable asset (skip when the identical digest already exists)"
 put "$OUT/$FNAME"
-gh release upload "$REL" "$OUT/$PROV_NAME" --clobber
+gh release upload "$PKG_REL" "$OUT/$PROV_NAME" --clobber
 
 echo "==> Verify the uploaded asset digest (download-back, hash)"
 VDIR="$(mktemp -d)"
-gh release download "$REL" --pattern "$FNAME" --dir "$VDIR"
+gh release download "$PKG_REL" --pattern "$FNAME" --dir "$VDIR"
 echo "$SHA  $VDIR/$FNAME" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded asset digest mismatch" >&2; exit 4; }
 echo "uploaded asset verified"
 
@@ -288,18 +297,19 @@ WAITING=""
 if [ "$INDEX_NAME" = index-v3.json ] && [ "$STACK" != meshtastic-web ]; then WAITING="waiting-${GITHUB_RUN_ID}.json"; fi
 export WAITING
 echo "==> Merge into ${WAITING:-$INDEX_NAME} (authenticated read of ${INDEX_NAME}, fail-hard); index uploaded LAST"
-python3 - "$REPO" "$REL" "$FRAG" <<'PY'
+python3 - "$REPO" "$REL" "$PKG_REL" "$FRAG" <<'PY'
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
 from lib_index import (SCHEMA, SCHEMA_V3, load_index, load_index_v3, merge_v3, v3_size_error,
                        validate_entry, validate_entry_v3)
+from release import package_url
 
-repo, rel, frag_path = sys.argv[1], sys.argv[2], sys.argv[3]
+repo, rel, pkg_rel, frag_path = sys.argv[1:]
 frag = json.load(open(frag_path))
 stack = frag.pop("stack")
 if stack != os.environ["EXPECTED_STACK"]:      # bound in the validator too; enforce again here
     sys.exit("FAIL: fragment stack != dispatched stack")
-frag["url"] = "https://github.com/%s/releases/download/%s/%s" % (repo, rel, frag["filename"])
+frag["url"] = package_url(repo, pkg_rel, frag["filename"])
 
 # Read the CURRENT index through the authenticated API. ONLY a positively identified missing
 # index.json counts as empty — any network/JSON/schema error is fatal (a transient failure must
@@ -379,13 +389,13 @@ PY
 if [ -n "$WAITING" ]; then
   mv dist-index.json "$WAITING"
   gh release upload "$REL" "$WAITING" --clobber      # a re-run of this run replaces its own
-  echo "waiting: ${FNAME} is in release '$REL', its entry in $WAITING (index-v3 unchanged; publish-waiting makes it public)"
+  echo "waiting: ${FNAME} is in release '$PKG_REL', its entry in $WAITING (index-v3 unchanged; publish-waiting makes it public)"
   exit 0
 fi
 if [ "$INDEX_NAME" = index-v3.json ]; then
   mv dist-index.json index-v3.json
   python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" index-v3.json   # the pointer switch — LAST
-  echo "published ${FNAME} to release '$REL' (index-v3 switched)"
+  echo "published ${FNAME} to release '$PKG_REL' (index-v3 switched)"
   exit 0
 fi
 mv dist-index.json index.json
@@ -398,4 +408,4 @@ if [ -f dist-index-prev.json ]; then
 fi
 gh release upload "$REL" SHA256SUMS --clobber
 python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" index.json        # the pointer switch — LAST
-echo "published ${FNAME} to release '$REL' (index switched)"
+echo "published ${FNAME} to release '$PKG_REL' (index switched)"
