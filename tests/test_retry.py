@@ -62,7 +62,7 @@ def test_the_read_back_of_an_upload_survives_a_broken_off_download(tmp_path, nam
     lines = [ln for ln in (BUILDERS / "publish.sh").read_text().splitlines()
              if "gh release download" in ln and f'"${name}"' in ln]
     assert len(lines) == 1
-    script = f'source "{BUILDERS}/retry.sh"\nREL=r QSRC=q FNAME=f VDIR=v\n{lines[0]}'
+    script = f'source "{BUILDERS}/retry.sh"\nPKG_REL=r QSRC=q FNAME=f VDIR=v\n{lines[0]}'
     r, seen = _run(tmp_path, script, "gh", fails=1)
     assert (r.returncode, seen) == (0, 2), r.stderr
     assert "--clobber" in r.stdout          # the second try may overwrite the first one's partial file

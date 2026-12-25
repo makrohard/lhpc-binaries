@@ -214,7 +214,7 @@ def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stac
     (tmp_path / "dist-inputs.json").write_text(json.dumps(entry["inputs"]))
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "EXPECTED_STACK": stack, "STACK": stack,
            "INDEX_NAME": index, "FAKE_ASSETS": "\n".join(assets), "FNAME": entry["filename"],
-           "REPO": REPO, "REL": "binaries", "FRAG": str(tmp_path / "frag.json"),
+           "REPO": REPO, "REL": "binaries", "PKG_REL": "binaries", "FRAG": str(tmp_path / "frag.json"),
            "FAKE_INDEX": str(tmp_path / "live.json"), "FAKE_RELEASED": str(tmp_path / "released"),
            "BUILDERS_DIR": os.path.join(os.path.dirname(PUBLISH_SH))}
     if run is not None:      # a runner always sets both; None = a publish outside Actions

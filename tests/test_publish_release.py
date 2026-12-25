@@ -118,22 +118,75 @@ class World:
         return index["stacks"][self.stack][0]
 
 
-@pytest.mark.parametrize("broken", ["source", "package"])
-def test_a_publish_whose_upload_broke_off_can_be_repeated(tmp_path, broken):
-    """GitHub keeps the name of a broken upload. It is no published file: the repeat puts the whole one there."""
-    w = World(tmp_path)
-    out = w.publish(breaks=getattr(w, broken))
-    assert out.returncode != 0 and w.files()[getattr(w, broken)] == 0
-    assert "waiting-4242.json" not in w.files()
-    out = w.publish()
-    assert out.returncode == 0, out.stderr
-    assert sorted(w.files()) == sorted([w.source, w.package, w.provenance, "waiting-4242.json"])
-    assert all(w.files().values()) and w.entry()["sha256"] == w.sha
-
-
 def test_a_package_and_its_source_are_uploaded_once(tmp_path):
     w = World(tmp_path)
     for uploads in ([w.source, w.package, w.provenance, "waiting-4242.json"], [w.provenance, "waiting-4242.json"]):
         out = w.publish()
         assert out.returncode == 0, out.stderr
-        assert re.findall(r"^release upload binaries (\S+)", w.calls.read_text(), re.M) == uploads
+        assert re.findall(r"^release upload \S+ (\S+)", w.calls.read_text(), re.M) == uploads
+
+
+BOTH = pytest.mark.parametrize("release", ["binaries", "binaries-2"])
+
+
+@BOTH
+@pytest.mark.parametrize("breaks", [None, "source", "package"], ids=["whole", "source broke", "package broke"])
+def test_a_package_goes_to_the_package_release_and_its_entry_waits_in_the_rolling_one(tmp_path, release, breaks):
+    """The first publish makes the release when it is missing. It may break off at any upload, and GitHub then keeps the
+    name of the broken file: that is no published one, so the repeat puts the whole one there and ends the same."""
+    w = World(tmp_path)
+    if breaks:
+        assert w.publish(PKG_REL=release, breaks=getattr(w, breaks)).returncode != 0
+        assert w.files(release)[getattr(w, breaks)] == 0 and "waiting-4242.json" not in w.files()
+    out = w.publish(PKG_REL=release)
+    assert out.returncode == 0, out.stderr
+    package = {w.source, w.package, w.provenance}
+    assert set(w.files()) == {"waiting-4242.json"} | (package if release == "binaries" else set())
+    assert set(w.files(release)) >= package and all(w.files(release).values())
+    assert w.entry()["url"] == f"https://github.com/{REPO}/releases/download/{release}/{w.package}"
+
+
+def test_the_new_release_gets_its_title_and_text(tmp_path):
+    w = World(tmp_path)
+    assert w.publish(PKG_REL="binaries-2").returncode == 0
+    made = re.findall("^release create .*", w.calls.read_text(), re.M)
+    assert len(made) == 1 and "--title lhpc packages (binaries-2) --notes Packages for LHPC" in made[0]
+    assert w.publish(PKG_REL="binaries-2").returncode == 0
+    assert "release create" not in w.calls.read_text()
+
+
+@BOTH
+def test_a_public_web_client_switches_the_index_where_it_is(tmp_path, release):
+    """The way back too: an entry whose package is in the other release stays as it is, whatever PKG_REL says."""
+    sha = "7" * 64
+    old = {"filename": f"daemon-{sha}.tar.zst", "sha256": sha, "size": 1, "built_from": "x",
+           "url": f"https://github.com/{REPO}/releases/download/binaries-2/daemon-{sha}.tar.zst",
+           "components": {"daemon": "b" * 40}, "lhpc_commit": "c" * 40, "builder_commit": "d" * 40,
+           "target": "aarch64-trixie", "os": "trixie", "container_digest": "x", "runtime_deps": [],
+           "smoke": {"mode": "mandatory", "result": "passed"}, "extract_to": "runtime-root", "inputs": {},
+           "published_at": "2026-12-01T00:00:00Z"}
+    w = World(tmp_path, stack="meshtastic-web", stacks={"daemon": [old]})
+    out = w.publish(PKG_REL=release)
+    assert out.returncode == 0, out.stderr
+    assert w.entry("index-v3.json")["url"].endswith(f"/{release}/{w.package}")
+    assert json.loads((w.hub / "binaries" / "index-v3.json").read_text())["stacks"]["daemon"] == [old]
+    assert set(w.files(release)) == {w.package, w.provenance}
+
+
+def test_a_release_the_readers_do_not_know_is_refused_before_anything_is_uploaded(tmp_path):
+    w = World(tmp_path)
+    out = w.publish(PKG_REL="binaries-3")
+    assert out.returncode == 4 and "not one of the package releases" in out.stderr
+    assert w.calls.read_text() == "" and w.files() == {}
+
+
+@pytest.mark.parametrize("files, said", [(899, False), (900, True)])
+def test_a_release_that_fills_up_is_said_before_the_upload(tmp_path, files, said):
+    """GitHub takes 1000 files. The publish goes on: the last hundred are the time to move to the next release."""
+    w = World(tmp_path)
+    (w.hub / "binaries-2").mkdir()
+    for i in range(files):
+        (w.hub / "binaries-2" / str(i)).write_text("x")
+    out = w.publish(PKG_REL="binaries-2")
+    assert out.returncode == 0, out.stderr
+    assert ("::warning::release binaries-2 has 900 files" in out.stdout) is said and ("::warning" in out.stdout) is said
