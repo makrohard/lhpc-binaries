@@ -1,5 +1,5 @@
 """`meshtastic-web.sh` pins a JDK 21 for the dev build only: upstream's sdk-kmp Gradle build needs it,
-while stable republishes upstream's `build.tar` and needs no toolchain. The pin is checked like the
+while stable republishes the client of upstream's container and needs no toolchain. The pin is checked like the
 Node pin (exact release + sha256, exit 4 on a mismatch) before the upstream recipe runs. The checks
 read the script text: a real build needs the network."""
 from __future__ import annotations
@@ -43,6 +43,5 @@ def test_the_dev_build_checks_the_jdk_before_the_upstream_recipe():
 
 def test_the_stable_build_uses_no_java():
     _, stable = _channel_blocks(BUILDER.read_text())
-    fetch = r'^\s*curl -fsSL --retry 3 --retry-all-errors -o "\$TAR" "\$UPSTREAM/releases/download/\$WEB_VERSION/build\.tar"$'
-    assert re.search(fetch, stable, re.M), "the stable build does not download upstream's build.tar"
+    assert re.search(r'^\s*registry "blobs/sha256:\$LAYER" ', stable, re.M), "the stable build does not download the client's layer"
     assert not re.search(r"jdk|java", stable, re.I)

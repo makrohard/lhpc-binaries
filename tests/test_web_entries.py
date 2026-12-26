@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
                                 "builders"))
 
 from lib_index import load_index_v3, merge_v3, path_allowed, validate_entry_v3  # noqa: E402
-from lib_web import main_bundle, peeled_commit, pick_daemon_entry  # noqa: E402
+from lib_web import arm64_image, client_layer, main_bundle, missing_files, peeled_commit, pick_daemon_entry  # noqa: E402
 from smoke_web import long_name  # noqa: E402
 
 WEB, MTD = "a" * 40, "b" * 40
@@ -121,6 +121,32 @@ def test_peeled_commit_prefers_the_annotated_tags_target():
     assert peeled_commit(f"{'3' * 40}\trefs/tags/v2.7.1\n", "v2.7.1") == "3" * 40   # lightweight
     assert peeled_commit("", "v2.7.2") is None
     assert peeled_commit(f"{'3' * 40}\trefs/tags/v2.7.10\n", "v2.7.1") is None
+
+
+def test_the_clients_layer_is_the_one_it_was_added_with():
+    """Commands without a layer stand in the history only; a history that does not fit the layers names no layer."""
+    index = {"manifests": [{"digest": "sha256:1", "platform": {"os": "linux", "architecture": "amd64"}},
+                           {"digest": "sha256:2", "platform": {"os": "linux", "architecture": "arm64"}}]}
+    assert arm64_image(index) == "sha256:2" and arm64_image({"manifests": index["manifests"][:1]}) is None
+    client = {"created_by": "ADD ./apps/web/dist . # buildkit"}
+    history = [{"created_by": "ADD alpine.tar.gz / # buildkit"}, {"created_by": "CMD [\"sh\"]", "empty_layer": True}, client,
+               {"created_by": "COPY default.conf /etc/nginx/ # buildkit"}]
+    image = {"layers": [{"digest": f"sha256:{c * 64}"} for c in "abc"]}
+    assert client_layer(image, {"history": history}) == "b" * 64
+    assert client_layer(image, {"history": history[1:]}) is None
+    assert client_layer(image, {"history": [client, client, history[0]]}) is None
+    assert client_layer(image, {"history": [history[0]] * 3}) is None
+
+
+def test_a_client_that_names_files_it_does_not_have_is_found(tmp_path):
+    """A bare name is a library's default, not a file of the client."""
+    (tmp_path / "fonts").mkdir()
+    (tmp_path / "a.js").write_text('u=new URL(`/sqlite3-x.wasm`,import.meta.url);f="sqlite3.wasm";C.wasm.exports')
+    (tmp_path / "a.css").write_text("@font-face{src:url(/fonts/A.woff2)format('woff2')}")
+    assert missing_files(tmp_path) == ["/fonts/A.woff2", "/sqlite3-x.wasm"]
+    (tmp_path / "sqlite3-x.wasm").write_bytes(b"")
+    (tmp_path / "fonts" / "A.woff2").write_bytes(b"")
+    assert missing_files(tmp_path) == []
 
 
 def test_main_bundle_is_the_module_script_index_html_loads():

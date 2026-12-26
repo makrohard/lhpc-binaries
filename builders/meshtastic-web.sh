@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The Meshtastic web client for one channel (no ref input): dev = upstream `main` HEAD, built by
-# upstream's own pnpm recipe under pinned Node + JDK 21; stable = the newest release's `build.tar` as
-# it is. A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published. The artifact holds only
-# the client as meshtasticd serves it (gunzipped), under build/tools/meshtastic-web/web/.
+# upstream's own pnpm recipe under pinned Node + JDK 21; stable = the newest release, from the container
+# that upstream publishes with it. Neither takes the `build.tar` that upstream packs: it lacks files that
+# the client asks for (.wasm, .woff2). A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published. The artifact holds only
+# the client as meshtasticd serves it, under build/tools/meshtastic-web/web/.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 
@@ -26,7 +27,7 @@ JDK_VERSION=21.0.13.1+2
 JDK_SHA256=8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1
 
 WORK="$(mktemp -d)"
-TAR="$WORK/build.tar"
+CLIENT="$WORK/client"                                 # the built client, from either channel
 
 latest_release() {   # upstream's newest release tag; by way of a file, so an answer that broke off is never parsed
   curl -fsSL --retry 3 --retry-all-errors -o "$WORK/latest.json" "https://api.github.com/repos/meshtastic/web/releases/latest" \
@@ -64,8 +65,8 @@ if [ "$CHANNEL" = dev ]; then
 
   echo "==> Upstream recipe"
   (cd "$WORK/web" && pnpm install --frozen-lockfile)   # no retry around it: pnpm repeats a failed fetch itself
-  (cd "$WORK/web/apps/web" && pnpm run build && pnpm run package)
-  cp "$WORK/web/apps/web/dist/build.tar" "$TAR"
+  (cd "$WORK/web/apps/web" && pnpm run build)
+  mv "$WORK/web/apps/web/dist" "$CLIENT"
   LATEST="$(latest_release)"
   [[ "$LATEST" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: unexpected release tag '$LATEST'" >&2; exit 4; }
   WEB_VERSION="nightly-${LATEST}-${WEB_COMMIT:0:12}"   # upstream's own nightly label
@@ -78,15 +79,33 @@ from lib_web import peeled_commit
 print(peeled_commit(sys.stdin.read(), sys.argv[1]) or "")' "$WEB_VERSION")"
   [ -n "$WEB_COMMIT" ] || { echo "FAIL: tag $WEB_VERSION does not resolve to a commit" >&2; exit 4; }
   echo "==> stable: $WEB_VERSION = $WEB_COMMIT"
-  curl -fsSL --retry 3 --retry-all-errors -o "$TAR" "$UPSTREAM/releases/download/$WEB_VERSION/build.tar"
+  registry() {   # <path> <file>; the registry wants a token also from a visitor without an account, and takes any
+    curl -fsSL --retry 3 --retry-all-errors -H "Authorization: Bearer QQ==" \
+      -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+      -o "$2" "https://ghcr.io/v2/meshtastic/web/$1"
+  }
+  pick() {   # <lib_web function> <json file>...
+    python3 -c 'import json, sys; sys.path.insert(0, "/builders")
+import lib_web
+print(getattr(lib_web, sys.argv[1])(*(json.load(open(f)) for f in sys.argv[2:])) or "")' "$@"
+  }
+  registry "manifests/$WEB_VERSION" "$WORK/index.json"
+  registry "manifests/$(pick arm64_image "$WORK/index.json")" "$WORK/image.json"
+  registry "blobs/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["config"]["digest"])' "$WORK/image.json")" "$WORK/config.json"
+  LAYER="$(pick client_layer "$WORK/image.json" "$WORK/config.json")"
+  [[ "$LAYER" =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: the container of $WEB_VERSION names no single layer with the client" >&2; exit 4; }
+  registry "blobs/sha256:$LAYER" "$WORK/layer.tar.gz"
+  echo "$LAYER  $WORK/layer.tar.gz" | sha256sum -c - >/dev/null || { echo "FAIL: container layer sha256 mismatch" >&2; exit 4; }
+  mkdir "$WORK/layer" && tar -xzf "$WORK/layer.tar.gz" -C "$WORK/layer"
+  mv "$WORK/layer/usr/share/nginx/html" "$CLIENT"
+  rm -rf "$CLIENT/output" "$CLIENT/build.tar"          # what upstream packs its build.tar from, and that file
 fi
 
 echo "==> Stage the served tree"
 STAGE="$WORK/stage"
 SERVED="$STAGE/build/tools/meshtastic-web/web"
-mkdir -p "$SERVED"
-tar -xf "$TAR" -C "$SERVED"
-gunzip -r "$SERVED" 2>/dev/null || true
+mkdir -p "$(dirname "$SERVED")"
+mv "$CLIENT" "$SERVED"
 [ -f "$SERVED/index.html" ] || { echo "FAIL: the client has no index.html" >&2; exit 5; }
 BUNDLE="$(python3 -c 'import sys; sys.path.insert(0, "/builders")
 from lib_web import main_bundle
@@ -94,6 +113,10 @@ print(main_bundle(open(sys.argv[1]).read()) or "")' "$SERVED/index.html")"
 if [ -z "$BUNDLE" ] || [ ! -s "$SERVED/$BUNDLE" ]; then
   echo "FAIL: index.html loads no main bundle present in the tree" >&2; exit 5
 fi
+MISSING="$(python3 -c 'import sys; sys.path.insert(0, "/builders")
+from lib_web import missing_files
+print(*missing_files(sys.argv[1]))' "$SERVED")"
+[ -z "$MISSING" ] || { echo "FAIL: the client asks for files that it does not have: $MISSING" >&2; exit 5; }
 echo "served tree: $(find "$SERVED" -type f | wc -l) files, main bundle $BUNDLE"
 
 echo "==> Pack + fragment"
