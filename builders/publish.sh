@@ -346,9 +346,9 @@ if name in names.stdout.split():
     # copy of the previous pointer that survives the switch below.
     if not v3:
         open("dist-index-prev.json", "wb").write(raw.stdout)
-elif v3 or "new-" + name in names.stdout.split():
+elif v3 or any(n.startswith("new-") and n.endswith("-" + name) for n in names.stdout.split()):
     sys.exit("FAIL: release %s has no %s -- refusing to publish into an empty history (a release's first one is "
-             "created by hand; for one that a broken switch left as new-%s see README, Rolling back)"
+             "created by hand; for one that a broken switch left as new-<number>-%s see README, Rolling back)"
              % (rel, name, name))
 if v3:
     # The HISTORY: this entry first, an older build of the same composition replaced, every

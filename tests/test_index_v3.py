@@ -245,9 +245,9 @@ def test_a_release_without_its_history_fails_the_publish_instead_of_starting_an_
 
 
 def test_an_index_json_left_beside_its_name_is_not_replaced_by_an_empty_one(tmp_path):
-    """A release without index.json starts one, but not while the complete one is there as `new-index.json`."""
-    out = _merge_step(tmp_path, ["index-v3.json", "new-index.json"], {}, index="index.json")
-    assert out.returncode != 0 and "new-index.json" in out.stderr
+    """A release without index.json starts one, but not while the complete one is there as `new-<number>-index.json`."""
+    out = _merge_step(tmp_path, ["index-v3.json", "new-7-index.json"], {}, index="index.json")
+    assert out.returncode != 0 and "broken switch" in out.stderr
     assert _released(tmp_path) == {}
 
 

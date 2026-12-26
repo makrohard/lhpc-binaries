@@ -190,14 +190,15 @@ It runs in the publisher's own concurrency group and refuses rather than guesses
 
 Nothing from an artifact is executed: names, bytes and hashes only.
 
-An index is replaced by a new file beside it: `new-<name>` goes up first, then the live file is deleted and the
-new one renamed. A run that ends between those two calls leaves only `new-<name>`, and every later publish refuses.
+An index is replaced by a new file beside it: `new-<number>-<name>` goes up first, then the live file is deleted and the
+new one renamed. A run that ends between those two calls leaves only the new one, and every later publish refuses.
 Until it has its name (here `index-v3.json`), no box with LHPC 0.12.11 or later can install or update a binary. The
 third command must print `3` and a number for each stack; then the last one repairs the release:
 
 ```bash
 R=repos/makrohard/lhpc-binaries/releases
-ID=$(gh api $R/tags/binaries --jq '.assets[] | select(.name == "new-index-v3.json" and .state == "uploaded").id')
+ID=$(gh api $R/tags/binaries --jq '[.assets[] | select((.name | test("^new-[0-9]+-index-v3.json$")) and .state == "uploaded")]
+  | max_by(.name).id')
 gh api -H "Accept: application/octet-stream" $R/assets/$ID | jq -c '.schema, (.stacks | map_values(length))'
 gh api -X PATCH $R/assets/$ID -f name=index-v3.json
 ```

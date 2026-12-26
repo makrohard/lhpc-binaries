@@ -5,7 +5,7 @@
 
 `gh release upload --clobber` deletes the live file BEFORE it uploads, so an upload that breaks off leaves the
 release without it; for an index that means no box can install or update anything. `Release.upload` puts the new
-file beside the live one first, as `new-<name>`, and then switches them with two short calls.
+file beside the live one first, as `new-<number>-<name>`, and then switches them with two short calls.
 """
 from __future__ import annotations
 
@@ -66,22 +66,25 @@ class Release:
         raise FileNotFoundError(entry["url"])
 
     def upload(self, path: Path) -> None:
-        """Put `path` into the release under its own name. The live file goes only when the new one is complete."""
-        name, beside = path.name, path.with_name(f"new-{path.name}")
+        """Put `path` into the release under its own name. The live file goes only when the new one is complete. Each
+        upload has a name of its own, so a list, however late, cannot show another file's id for it."""
+        name, beside = path.name, path.with_name(f"new-{time.time_ns()}-{path.name}")
         shutil.copyfile(path, beside)
-        self._gh("release", "upload", self.tag, str(beside), "--clobber")
+        self._gh("release", "upload", self.tag, str(beside))
         new = None
         for wait in (2, 5, 15, None):
             try:
                 ids = self._ids()
-                new = ids.get(beside.name, new)
+                new = new or ids.get(beside.name)
                 if new is None:
                     raise RuntimeError(f"{beside.name} is not listed yet")
                 if ids.get(name) != new:        # else a try whose answer was lost has switched them
-                    # A late list can still show one of an upload that broke off: that id is gone, and this fails.
-                    self._gh("api", f"repos/{self.repo}/releases/assets/{new}")
                     if name in ids:
-                        self._gh("api", "-X", "DELETE", f"repos/{self.repo}/releases/assets/{ids[name]}")
+                        try:
+                            self._gh("api", "-X", "DELETE", f"repos/{self.repo}/releases/assets/{ids[name]}")
+                        except RuntimeError as exc:
+                            if "HTTP 404" not in str(exc):      # 404: an earlier try deleted it, the list is late
+                                raise
                     self._gh("api", "-X", "PATCH", f"repos/{self.repo}/releases/assets/{new}", "-f", f"name={name}")
                 return
             except RuntimeError as exc:
