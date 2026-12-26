@@ -83,7 +83,8 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
    upload with `published_at` = now, reads the index back and deletes the files. A run without a waiting file or a
    public entry, a missing or changed artifact of a waiting build, or a later build of the same stack and target that
    is public already stops it with nothing changed; a repeat leaves the index as it is. A run has one build: when it is
-   run again and makes another one, its publish job refuses that. Start a new **build-binary** run instead.
+   run again and makes another one, its publish job refuses that while the first one waits or is public. Start a new
+   **build-binary** run instead, also after a withdrawal.
 
 A build that fails in the lab needs nothing: its file stays unread.
 
@@ -124,7 +125,7 @@ entry of the same composition (a rebuild) is replaced, every other composition i
 history is never cut by a count, and assets are never deleted. One entry is 1 to 2 KB; the
 controller reads at most 1 MiB, and a publish that would grow the file past that is refused.
 Any other entry leaves it only by `withdraw-v3` (see [Rolling back](#rolling-back)).
-A release without `index-v3.json` refuses the publish (an empty history would replace every
+A release without the index refuses the publish, `index.json` too (an empty one would replace every
 stack's entries); a release's first one is uploaded by hand.
 
 ## meshtastic-web (index-v3.json only)
@@ -191,19 +192,10 @@ It runs in the publisher's own concurrency group and refuses rather than guesses
 Nothing from an artifact is executed: names, bytes and hashes only.
 
 An index is replaced by a new file beside it: `new-<number>-<name>` goes up first, then the live file is deleted and the
-new one renamed. A run that ends between those two calls leaves only the new one, and every later publish refuses.
-Until it has its name (here `index-v3.json`), no box with LHPC 0.12.11 or later can install or update a binary. The
-third command must print `3` and a number for each stack; then the last one repairs the release:
-
-```bash
-R=repos/makrohard/lhpc-binaries/releases
-ID=$(gh api $R/tags/binaries --jq '[.assets[] | select((.name | test("^new-[0-9]+-index-v3.json$")) and .state == "uploaded")]
-  | max_by(.name).id')
-gh api -H "Accept: application/octet-stream" $R/assets/$ID | jq -c '.schema, (.stacks | map_values(length))'
-gh api -X PATCH $R/assets/$ID -f name=index-v3.json
-```
-
-Without such a file the live index is still there: run the publish again.
+new one renamed. A run that ends between those two calls leaves the release without that index: every later publish
+refuses, and for `index-v3.json` no box with LHPC 0.12.11 or later can install or update a binary. The run's log then has
+the command that puts the new file in its place, `gh api -X PATCH …`: run it once. When it fails because the name is
+taken, the index is there; run the publish again.
 
 `mode` = `withdraw-v3` removes entries from `index-v3.json` instead, each named by its exact key
 in `keys_json` (`{"<stack>": [[filename, sha256, fp, comp], …]}`, the release bot's `entry_key`:

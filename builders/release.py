@@ -19,6 +19,7 @@ from pathlib import Path
 # The releases that hold packages. The index and the waiting files are in the rolling release, `binaries`.
 PACKAGE_RELEASES = ("binaries", "binaries-2")
 READ_WAITS = (5, 10)      # seconds before the second and third try of a read; an upload has one try
+SWITCH_WAITS = (2, 5, 15)     # and before the next tries of each step that switches two files
 
 
 def package_url(repo: str, tag: str, filename: str) -> str:
@@ -66,32 +67,32 @@ class Release:
         raise FileNotFoundError(entry["url"])
 
     def upload(self, path: Path) -> None:
-        """Put `path` into the release under its own name. The live file goes only when the new one is complete. Each
-        upload has a name of its own, so a list, however late, cannot show another file's id for it."""
+        """Put `path` into the release under its own name. The live file goes only when the new one is complete and
+        listed. No list is read after that: a late one could show the live file again."""
         name, beside = path.name, path.with_name(f"new-{time.time_ns()}-{path.name}")
         shutil.copyfile(path, beside)
         self._gh("release", "upload", self.tag, str(beside))
-        new = None
-        for wait in (2, 5, 15, None):
+        for wait in (*SWITCH_WAITS, None):
+            ids = self._ids()
+            if beside.name in ids:
+                break
+            if wait is None:
+                raise RuntimeError(f"{beside.name} is not listed; {name} is as it was -- run this again")
+            time.sleep(wait)
+        assets = f"repos/{self.repo}/releases/assets"
+        rename = ("api", "-X", "PATCH", f"{assets}/{ids[beside.name]}", "-f", f"name={name}")
+        print(f"should this end without {name} in the release, this puts it there: gh {' '.join(rename)}", flush=True)
+        if name in ids:
             try:
-                ids = self._ids()
-                new = new or ids.get(beside.name)
-                if new is None:
-                    raise RuntimeError(f"{beside.name} is not listed yet")
-                if ids.get(name) != new:        # else a try whose answer was lost has switched them
-                    if name in ids:
-                        try:
-                            self._gh("api", "-X", "DELETE", f"repos/{self.repo}/releases/assets/{ids[name]}")
-                        except RuntimeError as exc:
-                            if "HTTP 404" not in str(exc):      # 404: an earlier try deleted it, the list is late
-                                raise
-                    self._gh("api", "-X", "PATCH", f"repos/{self.repo}/releases/assets/{new}", "-f", f"name={name}")
-                return
+                self._gh("api", "-X", "DELETE", f"{assets}/{ids[name]}", waits=SWITCH_WAITS)
             except RuntimeError as exc:
-                if wait is None:
-                    raise RuntimeError(f"{beside.name} is complete in the release but could not take the place of "
-                                       f"{name}, which may be gone; see README, Rolling back: {exc}") from None
-                time.sleep(wait)
+                if "HTTP 404" not in str(exc):      # 404: a try whose answer was lost has deleted it
+                    raise
+        try:
+            self._gh(*rename, waits=SWITCH_WAITS)
+        except RuntimeError:                        # or a try whose answer was lost has renamed it
+            if json.loads(self._gh("api", f"{assets}/{ids[beside.name]}", waits=READ_WAITS))["name"] != name:
+                raise
 
     def delete(self, name: str) -> None:
         self._gh("release", "delete-asset", self.tag, name, "--yes")

@@ -2,6 +2,7 @@
 import itertools
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -13,29 +14,37 @@ NAME = "index-v3.json"
 
 
 class Hub(release_mod.Release):
-    """The release's files behind the four calls `upload` makes. `fail` = {call: how often it fails}; with `lost`
+    """The release's files behind the `gh` calls `upload` makes. `fail` = {call: how often it fails}; with `lost`
     the call takes effect and only its answer is lost. `late` = the lists, by number, that show the files as they
     were `before` the upload."""
+    last = None     # the one whose files `gh` works on
 
     def __init__(self, files, fail=None, lost=False, late=()):
         super().__init__("o/r", "binaries")
         self.files, self.fail, self.lost, self.number = dict(files), dict(fail or {}), lost, itertools.count(10)
         self.ids = {n: next(self.number) for n in self.files}
         self.late, self.before, self.lists = late, dict(self.ids), 0
+        Hub.last = self
 
-    def _gh(self, *args, waits=()):
-        call = args[2] if args[:2] == ("api", "-X") else args[1] if args[0] == "release" else "list"
+    def run(self, cmd, **kw):
+        """subprocess.run of one `gh` command."""
+        args = cmd[1:]
+        call = args[2] if args[:2] == ["api", "-X"] else args[1] if args[0] == "release" else \
+            "list" if "/tags/" in args[1] else "GET"
         if call == "upload" and "--clobber" in args:    # gh deletes the file of that name first, then uploads
             self.files.pop(os.path.basename(args[3]), None)
             self.ids.pop(os.path.basename(args[3]), None)
-        failing = self.fail.get(call, 0) > 0
+        failing, out, err = self.fail.get(call, 0) > 0, "", ""
         if failing:
             self.fail[call] -= 1
         if not failing or self.lost:
-            out = self._answer(call, args)
+            try:
+                out = self._answer(call, args)
+            except RuntimeError as exc:
+                err = str(exc)
         if failing:
-            raise RuntimeError(f"HTTP 502 ({call})")
-        return out
+            err = f"HTTP 502 ({call})"
+        return subprocess.CompletedProcess(cmd, int(bool(err)), out.encode(), err.encode())
 
     def _answer(self, call, args):
         if call == "upload":
@@ -49,11 +58,15 @@ class Hub(release_mod.Release):
             self.lists += 1
             ids = self.before if self.lists in self.late else self.ids
             return json.dumps({"assets": [{"name": n, "id": i} for n, i in ids.items()]})
-        name = {i: n for n, i in self.ids.items()}.get(int(args[3].rpartition("/")[2]))
+        name = {i: n for n, i in self.ids.items()}.get(int(args[1 if call == "GET" else 3].rpartition("/")[2]))
         if name is None:
             raise RuntimeError(f"HTTP 404 ({call})")
+        if call == "GET":
+            return json.dumps({"name": name})
         new = args[5].removeprefix("name=") if call == "PATCH" else ""
         assert new not in self.files or new == name, "nobody has seen what GitHub does with a name that is taken"
+        if new == name:
+            raise RuntimeError("HTTP 422 (the name it has already)")    # the worse of two answers GitHub may give
         content, asset = self.files.pop(name), self.ids.pop(name)
         if new:
             self.files[new], self.ids[new] = content, asset
@@ -63,6 +76,7 @@ class Hub(release_mod.Release):
 @pytest.fixture
 def new_index(tmp_path, monkeypatch):
     monkeypatch.setattr(release_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(release_mod.subprocess, "run", lambda cmd, **kw: Hub.last.run(cmd))
     monkeypatch.setattr(release_mod.time, "time_ns", itertools.count(7).__next__)
     path = tmp_path / NAME
     path.write_text("new")
@@ -76,24 +90,18 @@ def test_the_new_file_takes_the_name(new_index, files):
     assert hub.files == {NAME: "new"}
 
 
-@pytest.mark.parametrize("refused", [0, 1], ids=["", "first-rename-refused"])
-@pytest.mark.parametrize("late", [(1,), (1, 2), (2, 3), range(2, 99)], ids=str)
-def test_a_late_list_never_costs_the_index(new_index, late, refused):
-    """Whatever late lists show, the file an earlier upload left or the index that is deleted already, the new one gets
-    the name."""
-    hub = Hub({NAME: "old"}, fail={"DELETE": 4})
-    with pytest.raises(RuntimeError):
-        hub.upload(new_index)
-    assert len(hub.files) == 2 and hub.files[NAME] == "old"
-    hub.fail, hub.late, hub.before, hub.lists = {"PATCH": refused}, late, dict(hub.ids), 0
-    new_index.write_text("newer")
+@pytest.mark.parametrize("late", [(), (1,), (1, 2, 3)], ids=len)
+def test_a_late_list_never_costs_the_index(new_index, late):
+    """The switch starts when a list shows the new file, and no list is read after that: with an earlier upload's file
+    left there too, the new one gets the name."""
+    hub = Hub({NAME: "old", f"new-5-{NAME}": "left"}, late=late, fail={"PATCH": 1})
     hub.upload(new_index)
-    assert hub.files[NAME] == "newer" and hub.fail == {"PATCH": 0}
+    assert hub.files == {NAME: "new", f"new-5-{NAME}": "left"} and hub.lists == len(late) + 1
 
 
 def test_lists_that_never_show_the_new_file_leave_the_live_index(new_index):
     hub = Hub({NAME: "old"}, late=range(99))
-    with pytest.raises(RuntimeError, match=f"new-7-{NAME} is complete"):
+    with pytest.raises(RuntimeError, match=f"new-7-{NAME} is not listed"):
         hub.upload(new_index)
     assert hub.files == {NAME: "old", f"new-7-{NAME}": "new"}
 
@@ -108,18 +116,23 @@ def test_an_upload_that_breaks_off_leaves_the_live_index(new_index):
 @pytest.mark.parametrize("lost", [False, True], ids=["refused", "answer-lost"])
 @pytest.mark.parametrize("call", ["list", "DELETE", "PATCH"])
 def test_a_call_that_fails_during_the_switch_is_tried_again(new_index, call, lost):
-    hub = Hub({NAME: "old"}, fail={call: 2 if not lost else 1}, lost=lost)
+    hub = Hub({NAME: "old"}, fail={call: 1 if lost else 2 if call == "list" else 3}, lost=lost)
     hub.upload(new_index)
     assert hub.files == {NAME: "new"} and hub.fail == {call: 0}
 
 
 @pytest.mark.parametrize("call, left", [("DELETE", {NAME: "old", f"new-7-{NAME}": "new"}),
                                         ("PATCH", {f"new-7-{NAME}": "new"})])
-def test_a_switch_that_never_works_names_the_complete_file_it_leaves(new_index, call, left):
+def test_a_switch_that_never_works_has_named_the_command_that_ends_it(new_index, capsys, call, left):
+    """Printed before the live file goes, so it stands in the job's log also when the runner dies in between."""
     hub = Hub({NAME: "old"}, fail={call: 99})
-    with pytest.raises(RuntimeError, match=f"new-7-{NAME} is complete"):
+    with pytest.raises(RuntimeError, match=f"-X {call} "):
         hub.upload(new_index)
     assert hub.files == left
+    command = capsys.readouterr().out.split(": gh ")[1].split()
+    hub.fail = {}
+    if call == "PATCH":
+        assert hub.run(["gh", *command]).returncode == 0 and hub.files == {NAME: "new"}
 
 
 def test_a_file_whose_upload_broke_off_is_not_there(monkeypatch):

@@ -180,9 +180,7 @@ new, live = pathlib.Path(os.environ["FAKE_RELEASED"]), pathlib.Path(os.environ["
 files = {5: os.environ["INDEX_NAME"], **{100 + i: p.name for i, p in enumerate(sorted(new.iterdir()))}}
 if not live.exists():
     del files[5]
-if a[:2] == ["release", "view"]:
-    print(os.environ["FAKE_ASSETS"])
-elif a[0] == "api" and a[1].endswith("/releases/tags/binaries"):
+if a[0] == "api" and a[1].endswith("/releases/tags/binaries"):
     print('{"assets": [%s]}' % ", ".join('{"name": "%s", "id": %d}' % (n, i) for i, n in files.items()))
 elif a[:3] == ["api", "-X", "DELETE"]:
     (live if a[3].endswith("/releases/assets/5") else new / files[int(a[3].rpartition("/")[2])]).unlink()
@@ -199,10 +197,10 @@ else:
 """
 
 
-def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json",
+def _merge_step(tmp_path, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json",
                 waiting=None):
-    """publish.sh's own last part (all after the asset upload), run against a fake `gh` that lists `assets`, serves
-    `live` as `index` and copies an upload to `released/`, where the run's file `waiting` is already. The script before
+    """publish.sh's own last part (all after the asset upload), run against a fake `gh` that serves
+    `live` as `index` (None: there is none) and copies an upload to `released/`, where the run's file `waiting` is already. The script before
     it clones the controller, so only this part is run offline; its text is read from publish.sh itself."""
     import subprocess
     text = open(PUBLISH_SH).read()
@@ -211,7 +209,8 @@ def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stac
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "gh").write_text(FAKE_GH)
     (tmp_path / "bin" / "gh").chmod(0o755)
-    (tmp_path / "live.json").write_text(json.dumps(live))
+    if live is not None:
+        (tmp_path / "live.json").write_text(json.dumps(live))
     (tmp_path / "released").mkdir()
     if waiting is not None:
         (tmp_path / "released" / f"waiting-{run[0]}.json").write_text(json.dumps(waiting))
@@ -220,7 +219,7 @@ def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stac
     (tmp_path / "frag.json").write_text(json.dumps(dict(frag, stack=stack, **(frag_extra or {}))))
     (tmp_path / "dist-inputs.json").write_text(json.dumps(entry["inputs"]))
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "EXPECTED_STACK": stack, "STACK": stack,
-           "INDEX_NAME": index, "FAKE_ASSETS": "\n".join(assets), "FNAME": entry["filename"],
+           "INDEX_NAME": index, "FNAME": entry["filename"],
            "REPO": REPO, "REL": "binaries", "PKG_REL": "binaries", "FRAG": str(tmp_path / "frag.json"),
            "FAKE_INDEX": str(tmp_path / "live.json"), "FAKE_RELEASED": str(tmp_path / "released"),
            "BUILDERS_DIR": os.path.join(os.path.dirname(PUBLISH_SH))}
@@ -235,26 +234,19 @@ def _released(tmp_path):
     return {p.name: json.loads(p.read_text()) for p in (tmp_path / "released").iterdir() if p.suffix == ".json"}
 
 
-def test_a_release_without_its_history_fails_the_publish_instead_of_starting_an_empty_one(
-        tmp_path):
-    """A failed `--clobber` (or a deleted asset) followed by the next publish read as empty and
-    replaced every stack's history with one entry. The first index of a release is made by hand."""
-    out = _merge_step(tmp_path, ["meshcom-x.tar.zst", "index.json"], {})
-    assert out.returncode != 0 and "has no index-v3.json" in out.stderr
-    assert _released(tmp_path) == {}
-
-
-def test_an_index_json_left_beside_its_name_is_not_replaced_by_an_empty_one(tmp_path):
-    """A release without index.json starts one, but not while the complete one is there as `new-<number>-index.json`."""
-    out = _merge_step(tmp_path, ["index-v3.json", "new-7-index.json"], {}, index="index.json")
-    assert out.returncode != 0 and "broken switch" in out.stderr
+@pytest.mark.parametrize("index", ["index.json", "index-v3.json"])
+def test_a_list_without_the_index_fails_the_publish_instead_of_starting_an_empty_one(tmp_path, index):
+    """A deleted index, or a list that is late: an index of this one build would cost every other stack its entries. The
+    first index of a release is made by hand."""
+    out = _merge_step(tmp_path, None, index=index)
+    assert out.returncode != 0 and f"has no {index}" in out.stderr
     assert _released(tmp_path) == {}
 
 
 def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
     """Boxes install what index-v3.json lists; a build no test lab has seen only goes into its run's own file."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
-    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live)
+    out = _merge_step(tmp_path, live)
     assert out.returncode == 0, out.stderr
     released = _released(tmp_path)
     assert list(released) == ["waiting-4242.json"]
@@ -269,7 +261,7 @@ def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
 def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build, run, refused):
     """The test lab and publish-waiting know a build by its run id: no untested one gets the id of a tested one."""
     first = _publish({"schema": 3, "stacks": {}}, dict(_entry(build, sid="meshcom"), build_run=f"{run}.1"), "meshcom")
-    out = _merge_step(tmp_path, ["index-v3.json"], first if public else {"schema": 3, "stacks": {}}, run=("4242", "2"),
+    out = _merge_step(tmp_path, first if public else {"schema": 3, "stacks": {}}, run=("4242", "2"),
                       waiting=first if not public and run == "4242" else None)
     after = _released(tmp_path).get("waiting-4242.json")
     if refused:
@@ -286,7 +278,7 @@ def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build
 def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):
     """The web client's whole check is in its own build, so nothing waits for it."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
-    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, stack="meshtastic-web")
+    out = _merge_step(tmp_path, live, stack="meshtastic-web")
     assert out.returncode == 0, out.stderr
     released = _released(tmp_path)
     assert list(released) == ["index-v3.json"] and not (tmp_path / "live.json").exists()
@@ -297,7 +289,7 @@ def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):
 
 def test_a_publish_for_an_older_controller_still_switches_index_json(tmp_path):
     """Only index-v3 has a waiting file: a manifest that names index.json is published as before."""
-    out = _merge_step(tmp_path, ["index.json"], {"schema": 2, "stacks": {}}, index="index.json")
+    out = _merge_step(tmp_path, {"schema": 2, "stacks": {}}, index="index.json")
     assert out.returncode == 0, out.stderr
     released = _released(tmp_path)
     assert sorted(released) == ["index.json", "index.prev.json"]
@@ -309,7 +301,7 @@ def test_a_publish_for_an_older_controller_still_switches_index_json(tmp_path):
 def test_the_published_entry_names_its_run_and_attempt(tmp_path):
     """A release bot tells its own entry from another run's identical build by this field."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
-    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, run=("4242", "3"))
+    out = _merge_step(tmp_path, live, run=("4242", "3"))
     assert out.returncode == 0, out.stderr
     assert _released(tmp_path)["waiting-4242.json"]["stacks"]["meshcom"][0]["build_run"] == "4242.3"
 
@@ -317,7 +309,7 @@ def test_the_published_entry_names_its_run_and_attempt(tmp_path):
 def test_the_fragment_cannot_name_its_own_run(tmp_path):
     """The fragment comes from the build job (untrusted); the run comes from the publisher's runner."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
-    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live,
+    out = _merge_step(tmp_path, live,
                       frag_extra={"build_run": "1.1"}, run=("4242", "3"))
     assert out.returncode == 0, out.stderr
     assert _released(tmp_path)["waiting-4242.json"]["stacks"]["meshcom"][0]["build_run"] == "4242.3"
@@ -325,7 +317,7 @@ def test_the_fragment_cannot_name_its_own_run(tmp_path):
 
 def test_a_publish_without_its_run_fails(tmp_path):
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
-    out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, run=None)
+    out = _merge_step(tmp_path, live, run=None)
     assert out.returncode != 0 and "GITHUB_RUN_ID" in out.stderr
     assert _released(tmp_path) == {}
 

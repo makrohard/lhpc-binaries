@@ -299,9 +299,9 @@ if [ "$INDEX_NAME" = index-v3.json ] && [ "$STACK" != meshtastic-web ]; then WAI
 export WAITING
 echo "==> Merge into ${WAITING:-$INDEX_NAME} (authenticated read of ${INDEX_NAME}, fail-hard); index uploaded LAST"
 python3 - "$REPO" "$REL" "$PKG_REL" "$FRAG" <<'PY'
-import json, os, subprocess, sys, time
+import json, os, sys, time
 sys.path.insert(0, os.environ.get("BUILDERS_DIR", "builders"))
-from lib_index import (SCHEMA, SCHEMA_V3, load_index, load_index_v3, merge_v3, v3_size_error,
+from lib_index import (SCHEMA_V3, load_index, load_index_v3, merge_v3, v3_size_error,
                        validate_entry, validate_entry_v3)
 from release import Release, package_url
 
@@ -312,44 +312,25 @@ if stack != os.environ["EXPECTED_STACK"]:      # bound in the validator too; enf
     sys.exit("FAIL: fragment stack != dispatched stack")
 frag["url"] = package_url(repo, pkg_rel, frag["filename"])
 
-# Read the CURRENT index through the authenticated API. ONLY a positively identified missing
-# index.json counts as empty — any network/JSON/schema error is fatal (a transient failure must
-# never wipe the other stacks; that was a live audit finding). A missing index-v3.json is fatal
-# too: it is a history, and an empty one replacing it would lose every stack's entries.
-names = subprocess.run(
-    ["gh", "release", "view", rel, "--json", "assets", "--jq", ".assets[].name"],
-    capture_output=True, text=True)
-if names.returncode != 0:
-    sys.exit("FAIL: cannot list release assets: " + names.stderr.strip())
+# Read the CURRENT index through the authenticated API. Whatever fails here is fatal, also a list without the index:
+# an empty one in its place would lose every other stack's entries.
+release = Release(repo, rel)
 name = os.environ["INDEX_NAME"]
 v3 = name == "index-v3.json"
-idx = {"schema": SCHEMA_V3 if v3 else SCHEMA, "stacks": {}}
-if name in names.stdout.split():
-    got = subprocess.run(
-        ["gh", "api", "repos/%s/releases/tags/%s" % (repo, rel)],
-        capture_output=True, text=True)
-    if got.returncode != 0:
-        sys.exit("FAIL: cannot read release via API")
-    asset_id = next(a["id"] for a in json.loads(got.stdout)["assets"]
-                    if a["name"] == name)
-    raw = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/octet-stream",
-         "repos/%s/releases/assets/%s" % (repo, asset_id)], capture_output=True)
-    if raw.returncode != 0:
-        sys.exit("FAIL: cannot download current " + name)
-    # malformed JSON => hard fail (exception); load_index_v3 also revalidates every entry
-    idx, err = (load_index_v3 if v3 else load_index)(json.loads(raw.stdout))
-    if err:
-        sys.exit("FAIL: " + err + " -- refusing to publish")
-    # Keep the index this publish is about to REPLACE, byte-for-byte, as its own asset. It is
-    # what `rollback.yml` restores from when a candidate turns out to be wrong, and the only
-    # copy of the previous pointer that survives the switch below.
-    if not v3:
-        open("dist-index-prev.json", "wb").write(raw.stdout)
-elif v3 or any(n.startswith("new-") and n.endswith("-" + name) for n in names.stdout.split()):
-    sys.exit("FAIL: release %s has no %s -- refusing to publish into an empty history (a release's first one is "
-             "created by hand; for one that a broken switch left as new-<number>-%s see README, Rolling back)"
-             % (rel, name, name))
+try:
+    raw = release.read_asset(name)
+except FileNotFoundError:
+    sys.exit("FAIL: release %s has no %s -- refusing to publish (a release's first one is created by hand; for one "
+             "that a broken switch took away see README, Rolling back)" % (rel, name))
+# malformed JSON => hard fail (exception); load_index_v3 also revalidates every entry
+idx, err = (load_index_v3 if v3 else load_index)(json.loads(raw))
+if err:
+    sys.exit("FAIL: " + err + " -- refusing to publish")
+# Keep the index this publish is about to REPLACE, byte-for-byte, as its own asset. It is
+# what `rollback.yml` restores from when a candidate turns out to be wrong, and the only
+# copy of the previous pointer that survives the switch below.
+if not v3:
+    open("dist-index-prev.json", "wb").write(raw)
 if v3:
     # The HISTORY: this entry first, an older build of the same composition replaced, every
     # other composition kept. index.json, SHA256SUMS and index.prev.json are not touched.
@@ -365,7 +346,7 @@ if v3:
         # is written once and never replaced, and a run that is run again has nothing to add to its first build.
         known = list(idx["stacks"].values())
         try:
-            known += json.loads(Release(repo, rel).read_asset(os.environ["WAITING"]))["stacks"].values()
+            known += json.loads(release.read_asset(os.environ["WAITING"]))["stacks"].values()
         except FileNotFoundError:
             pass
         made = {e["sha256"] for entries in known for e in entries
@@ -423,10 +404,8 @@ mv dist-index.json index.json
 mv dist-SHA256SUMS SHA256SUMS
 # The previous pointer goes up BEFORE the new one: after the switch below there is no other
 # copy of it, and a rollback that cannot read it has nothing to restore.
-if [ -f dist-index-prev.json ]; then
-  mv dist-index-prev.json index.prev.json
-  gh release upload "$REL" index.prev.json --clobber
-fi
+mv dist-index-prev.json index.prev.json
+gh release upload "$REL" index.prev.json --clobber
 gh release upload "$REL" SHA256SUMS --clobber
 python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" index.json        # the pointer switch — LAST
 echo "published ${FNAME} to release '$PKG_REL' (index switched)"
