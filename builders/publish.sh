@@ -363,15 +363,16 @@ if v3:
     if os.environ["WAITING"]:
         # One run, one build: the test lab and publish-waiting know a build by its run id alone, so a run that is
         # run again cannot put another build in the place of the tested one.
-        try:
-            held = json.loads(Release(repo, rel).read_asset(os.environ["WAITING"]))
-        except FileNotFoundError:
-            held = {"stacks": {}}
-
         def of_run(index):
             return {e["sha256"] for entries in index["stacks"].values() for e in entries
                     if e.get("build_run", "").partition(".")[0] == os.environ["GITHUB_RUN_ID"]}
-        if (of_run(idx) | of_run(held)) - {frag["sha256"]}:
+        made = of_run(idx)
+        for held in (os.environ["WAITING"], "new-" + os.environ["WAITING"]):    # new-: its switch broke off
+            try:
+                made |= of_run(json.loads(Release(repo, rel).read_asset(held)))
+            except FileNotFoundError:
+                pass
+        if made - {frag["sha256"]}:
             sys.exit("FAIL: this run has made another build already -- start a new build-binary run")
         if of_run(idx):
             sys.exit(0)     # no dist-index.json: publish-waiting would move a waiting file as a new build

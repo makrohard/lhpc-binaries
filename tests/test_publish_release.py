@@ -50,7 +50,8 @@ if a[0] == "release":
         sys.exit("fake gh: unexpected " + repr(a))
 elif "/releases/tags/" in a[-1]:
     rel = hub / a[-1].rpartition("/")[2]
-    print(json.dumps({"assets": [{"name": p.name, "id": rel.name + ":" + p.name} for p in rel.iterdir()]}))
+    print(json.dumps({"assets": [{"name": p.name, "id": rel.name + ":" + p.name, "state": "uploaded" if p.stat().st_size
+                                  else "starter"} for p in rel.iterdir()]}))
 else:
     path = next(x for x in a if "/releases/assets/" in x).rpartition("/")[2].split(":")
     file = hub.joinpath(*path)
@@ -66,14 +67,13 @@ else:
 class World:
     """A runner's folder with one build of `stack`, and GitHub with `index-v3.json` in the release `binaries`."""
 
-    def __init__(self, tmp, stack="meshcom", stacks=None):
+    def __init__(self, tmp, stack="meshcom", stacks=None, source=b"the source of QEMU"):
         self.tmp, self.stack, self.hub, self.calls = tmp, stack, tmp / "hub", tmp / "calls"
         for d in ("bin", "out", "hub/binaries"):
             (tmp / d).mkdir(parents=True)
         (tmp / "bin" / "gh").write_text(FAKE_GH)
         (tmp / "bin" / "gh").chmod(0o755)
         (self.hub / "binaries" / "index-v3.json").write_text(json.dumps({"schema": 3, "stacks": stacks or {}}))
-        source = b"the source of QEMU"
         self.source = f"meshcom-qemu-source-{hashlib.sha256(source).hexdigest()}.tar.zst"
         (tmp / "out" / self.source).write_bytes(source)
         note = tmp / "art/build/tool-cache/qemu-xtensa/v1/qemu/share/doc/qemu/SOURCE"
@@ -136,6 +136,18 @@ def test_a_repeat_whose_upload_breaks_off_leaves_the_tested_build_waiting(tmp_pa
     assert w.entry() == tested
     assert w.publish(GITHUB_RUN_ATTEMPT="3").returncode == 0
     assert (w.entry()["sha256"], w.entry()["build_run"]) == (tested["sha256"], "4242.3")
+
+
+def test_a_switch_that_ends_half_way_still_holds_the_run_to_its_build(tmp_path):
+    """Its runner was lost after the waiting file was deleted and before the new one had its name."""
+    w, other = World(tmp_path / "a"), World(tmp_path / "b", source=b"another build")
+    assert w.publish().returncode == 0
+    tested, other.hub = w.entry(), w.hub
+    (w.hub / "binaries" / "waiting-4242.json").rename(w.hub / "binaries" / "new-waiting-4242.json")
+    out = other.publish(GITHUB_RUN_ATTEMPT="2")
+    assert out.returncode != 0 and "another build" in out.stderr
+    assert w.publish(GITHUB_RUN_ATTEMPT="3").returncode == 0
+    assert w.entry()["sha256"] == tested["sha256"]
 
 
 BOTH = pytest.mark.parametrize("release", ["binaries", "binaries-2"])
