@@ -62,8 +62,8 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
 3. Green: **publish-waiting** here with `runs` = the same ids. It moves all entries into `index-v3.json` in one
    upload with `published_at` = now, reads the index back and deletes the files. A run without a waiting file or a
    public entry, a missing or changed artifact, or a later build of the same stack and target that is public already
-   stops it with nothing changed; a repeat changes nothing either. Do not run a tested build again before it is
-   public: the new attempt takes the place of the tested one in its waiting file.
+   stops it with nothing changed; a repeat changes nothing either. A run has one build: when it is run again and
+   makes another one, its publish job refuses that. Start a new **build-binary** run instead.
 
 A build that fails in the lab needs nothing: its file stays unread.
 

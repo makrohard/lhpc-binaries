@@ -8,6 +8,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "builders"))
 
@@ -188,6 +190,8 @@ elif a[:3] == ["api", "-X", "PATCH"] and not live.exists():
     (new / files[int(a[3].rpartition("/")[2])]).rename(new / a[5].removeprefix("name="))
 elif a[0] == "api" and a[-1].endswith("/releases/assets/5"):
     sys.stdout.write(live.read_text())
+elif a[0] == "api" and "/releases/assets/" in a[-1]:
+    sys.stdout.write((new / files[int(a[-1].rpartition("/")[2])]).read_text())
 elif a[:3] == ["release", "upload", "binaries"]:
     shutil.copy(a[3], new)
 else:
@@ -195,10 +199,11 @@ else:
 """
 
 
-def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json"):
+def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json",
+                waiting=None):
     """publish.sh's own last part (all after the asset upload), run against a fake `gh` that lists `assets`, serves
-    `live` as `index` and copies an upload to `released/`. The script before it clones the controller, so only this
-    part is run offline; its text is read from publish.sh itself."""
+    `live` as `index` and copies an upload to `released/`, where the run's file `waiting` is already. The script before
+    it clones the controller, so only this part is run offline; its text is read from publish.sh itself."""
     import subprocess
     text = open(PUBLISH_SH).read()
     head = 'echo "uploaded asset verified"\n'
@@ -208,6 +213,8 @@ def _merge_step(tmp_path, assets, live, frag_extra=None, run=("4242", "3"), stac
     (tmp_path / "bin" / "gh").chmod(0o755)
     (tmp_path / "live.json").write_text(json.dumps(live))
     (tmp_path / "released").mkdir()
+    if waiting is not None:
+        (tmp_path / "released" / f"waiting-{run[0]}.json").write_text(json.dumps(waiting))
     entry = WEB if stack == "meshtastic-web" else _entry(7, sid=stack)
     frag = {k: v for k, v in entry.items() if k not in ("inputs", "published_at", "build_run")}
     (tmp_path / "frag.json").write_text(json.dumps(dict(frag, stack=stack, **(frag_extra or {}))))
@@ -254,6 +261,23 @@ def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
     waiting, err = load_index_v3(released["waiting-4242.json"])
     assert err == "" and [(s, [e["sha256"] for e in es]) for s, es in waiting["stacks"].items()] \
         == [("meshcom", [f"{7:064x}"])]
+
+
+@pytest.mark.parametrize("public", [False, True], ids=["waits", "public"])
+@pytest.mark.parametrize("build, run, refused", [(8, "4242", True), (7, "4242", False), (8, "4243", False)],
+                         ids=["another-build", "same-build", "another-run"])
+def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build, run, refused):
+    """The test lab and publish-waiting know a build by its run id: no untested one gets the id of a tested one."""
+    first = _publish({"schema": 3, "stacks": {}}, dict(_entry(build, sid="meshcom"), build_run=f"{run}.1"), "meshcom")
+    out = _merge_step(tmp_path, ["index-v3.json"], first if public else {"schema": 3, "stacks": {}}, run=("4242", "2"),
+                      waiting=first if not public and run == "4242" else None)
+    after = _released(tmp_path).get("waiting-4242.json")
+    if refused:
+        assert out.returncode != 0 and "another build" in out.stderr
+        assert after == (None if public else first)
+    else:
+        assert out.returncode == 0, out.stderr
+        assert [(e["build_run"], e["sha256"]) for e in after["stacks"]["meshcom"]] == [("4242.2", f"{7:064x}")]
 
 
 def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):
