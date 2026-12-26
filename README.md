@@ -76,7 +76,7 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
 
 1. **build-binary** (one run per stack and target); note the run ids.
 2. In loraham-pi-control, **testlab** on the LHPC commit they were built from, with `release_verify` and `waiting` =
-   the run ids: it installs exactly these builds (a PC build: `pc_verify` instead). It covers meshcom and
+   the run ids: it installs these, not the public ones (a PC build: `pc_verify` instead). It covers meshcom and
    meshtastic; the lab simulates the daemon, so a daemon build is not checked there. A build for Ubuntu 26.04
    (`amd64-resolute`) runs in no lab job; `install-pc` installs it once it is public.
 3. Green: **publish-waiting** here with `runs` = the same ids. It moves all entries into `index-v3.json` in one
