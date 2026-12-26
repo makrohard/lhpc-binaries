@@ -363,15 +363,18 @@ if v3:
     if os.environ["WAITING"]:
         # One run, one build: the test lab and publish-waiting know a build by its run id alone, so a run that is
         # run again cannot put another build in the place of the tested one.
-        known = [e for entries in idx["stacks"].values() for e in entries]
         try:
             held = json.loads(Release(repo, rel).read_asset(os.environ["WAITING"]))
-            known += [e for entries in held["stacks"].values() for e in entries]
         except FileNotFoundError:
-            pass
-        if any(e.get("build_run", "").partition(".")[0] == os.environ["GITHUB_RUN_ID"]
-               and e["sha256"] != frag["sha256"] for e in known):
+            held = {"stacks": {}}
+
+        def of_run(index):
+            return {e["sha256"] for entries in index["stacks"].values() for e in entries
+                    if e.get("build_run", "").partition(".")[0] == os.environ["GITHUB_RUN_ID"]}
+        if (of_run(idx) | of_run(held)) - {frag["sha256"]}:
             sys.exit("FAIL: this run has made another build already -- start a new build-binary run")
+        if of_run(idx):
+            sys.exit(0)     # no dist-index.json: publish-waiting would move a waiting file as a new build
     text = json.dumps(merge_v3(idx, stack, frag), indent=2, sort_keys=True)
     err = v3_size_error(text)
     if err:
@@ -400,8 +403,10 @@ with open("dist-SHA256SUMS", "w") as fh:
 print(json.dumps(idx, indent=2))
 PY
 if [ -n "$WAITING" ]; then
+  if [ ! -f dist-index.json ]; then echo "this run's build is public already: nothing to do"; exit 0; fi
   mv dist-index.json "$WAITING"
-  gh release upload "$REL" "$WAITING" --clobber      # a re-run puts the same build there again
+  # A re-run puts the same build there again; the file the test lab knows goes only when the new one is complete.
+  python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" "$WAITING"
   echo "waiting: ${FNAME} is in release '$PKG_REL', its entry in $WAITING (index-v3 unchanged; publish-waiting makes it public)"
   exit 0
 fi

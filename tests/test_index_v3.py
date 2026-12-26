@@ -184,9 +184,9 @@ if a[:2] == ["release", "view"]:
     print(os.environ["FAKE_ASSETS"])
 elif a[0] == "api" and a[1].endswith("/releases/tags/binaries"):
     print('{"assets": [%s]}' % ", ".join('{"name": "%s", "id": %d}' % (n, i) for i, n in files.items()))
-elif a[:3] == ["api", "-X", "DELETE"] and a[3].endswith("/releases/assets/5"):
-    live.unlink()
-elif a[:3] == ["api", "-X", "PATCH"] and not live.exists():
+elif a[:3] == ["api", "-X", "DELETE"]:
+    (live if a[3].endswith("/releases/assets/5") else new / files[int(a[3].rpartition("/")[2])]).unlink()
+elif a[:3] == ["api", "-X", "PATCH"] and a[5].removeprefix("name=") not in files.values():
     (new / files[int(a[3].rpartition("/")[2])]).rename(new / a[5].removeprefix("name="))
 elif a[0] == "api" and a[-1].endswith("/releases/assets/5"):
     sys.stdout.write(live.read_text())
@@ -277,7 +277,10 @@ def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build
         assert after == (None if public else first)
     else:
         assert out.returncode == 0, out.stderr
-        assert [(e["build_run"], e["sha256"]) for e in after["stacks"]["meshcom"]] == [("4242.2", f"{7:064x}")]
+        if public and run == "4242":
+            assert after is None, "a repeat of publish-waiting would move it as a new build"
+        else:
+            assert [(e["build_run"], e["sha256"]) for e in after["stacks"]["meshcom"]] == [("4242.2", f"{7:064x}")]
 
 
 def test_a_web_client_goes_public_and_keeps_every_other_stack(tmp_path):

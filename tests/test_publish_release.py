@@ -120,10 +120,22 @@ class World:
 
 def test_a_package_and_its_source_are_uploaded_once(tmp_path):
     w = World(tmp_path)
-    for uploads in ([w.source, w.package, w.provenance, "waiting-4242.json"], [w.provenance, "waiting-4242.json"]):
+    every_time = [w.provenance, "new-waiting-4242.json"]
+    for uploads in ([w.source, w.package, *every_time], every_time):
         out = w.publish()
         assert out.returncode == 0, out.stderr
         assert re.findall(r"^release upload \S+ (\S+)", w.calls.read_text(), re.M) == uploads
+
+
+def test_a_repeat_whose_upload_breaks_off_leaves_the_tested_build_waiting(tmp_path):
+    """Without it the run would have no build on record, and its next attempt could put any other one there."""
+    w = World(tmp_path)
+    assert w.publish().returncode == 0
+    tested = w.entry()
+    assert w.publish(breaks="new-waiting-4242.json", GITHUB_RUN_ATTEMPT="2").returncode != 0
+    assert w.entry() == tested
+    assert w.publish(GITHUB_RUN_ATTEMPT="3").returncode == 0
+    assert (w.entry()["sha256"], w.entry()["build_run"]) == (tested["sha256"], "4242.3")
 
 
 BOTH = pytest.mark.parametrize("release", ["binaries", "binaries-2"])

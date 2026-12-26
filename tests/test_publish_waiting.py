@@ -95,20 +95,21 @@ def _refused(monkeypatch, release, ids, why):
     assert release.assets == before and release.uploads == []
 
 
-def test_every_named_run_goes_public_in_one_upload(monkeypatch):
+def test_every_named_run_goes_public_in_one_upload():
     """A Pi and a PC build of one stack and another stack's build; the entries they join stay, also the public one that
     was published after these builds: it is older as a build, and a box takes the latest `published_at`."""
     old, _ = _entry("daemon", None, pin="a", at="2026-12-02T00:00:00Z")
     pi, pc, mesh = _entry("daemon", 11), _entry("daemon", 12, target=PC), _entry("meshtastic", 13)
     rel = FakeRelease({"daemon": [old]}, [("daemon", pi), ("daemon", pc), ("meshtastic", mesh)])
-    assert _run(monkeypatch, rel, "13 11 12") == 0
+    now = "2026-12-30T10:00:00Z"
+    pw.publish_waiting({13, 11, 12}, rel, now)
     assert rel.uploads == [INDEX] and rel.waiting() == []
     stacks = rel.stacks()
     assert [e["sha256"] for e in stacks["daemon"]] == [pc[0]["sha256"], pi[0]["sha256"], old["sha256"]]
     assert stacks["daemon"][2] == old
     assert max((e for e in stacks["daemon"] if e["target"] == PI), key=lambda e: e["published_at"])["build_run"] == "11.1"
-    for (entry, _), now in ((pi, stacks["daemon"][1]), (mesh, stacks["meshtastic"][0])):
-        assert dict(now, published_at="") == dict(entry, published_at="")
+    for (entry, _), moved in ((pc, stacks["daemon"][0]), (pi, stacks["daemon"][1]), (mesh, stacks["meshtastic"][0])):
+        assert moved == dict(entry, published_at=now)
 
 
 def test_of_two_builds_of_one_stack_the_later_run_is_the_newest():
