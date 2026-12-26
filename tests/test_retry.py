@@ -106,10 +106,10 @@ def test_a_read_is_given_up_after_the_third_try(gh_calls):
 
 def test_an_upload_has_one_try(gh_calls, tmp_path):
     (tmp_path / "index.json").write_text("{}")
-    calls, slept = gh_calls(None)
+    calls, slept = gh_calls(b'{"assets": []}', None)
     with pytest.raises(RuntimeError, match="broke off"):
         release.Release("o/r", "binaries").upload(tmp_path / "index.json")
-    assert [c[0] for c in calls] == ["release"] and slept == []
+    assert [c[0] for c in calls] == ["api", "release"] and slept == []
 
 
 @pytest.mark.parametrize("status, out", [(0, "v2.8.0\n"), (18, "")])      # 18: curl's transfer broke off

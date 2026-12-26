@@ -27,7 +27,7 @@ class Hub(release_mod.Release):
         if call == "upload" and "--clobber" in args:    # gh deletes the file of that name first, then uploads
             self.files.pop(os.path.basename(args[3]), None)
             self.ids.pop(os.path.basename(args[3]), None)
-        failing = self.fail.get(call, 0) > 0
+        failing = self.fail.get(call, 0) > 0 and (call != "list" or f"new-{NAME}" in self.files)
         if failing:
             self.fail[call] -= 1
         if not failing or self.lost:
@@ -77,6 +77,13 @@ def test_a_list_that_does_not_show_the_new_file_yet_is_read_again(new_index, fil
     hub = Hub(files, late=2)
     hub.upload(new_index)
     assert hub.files == {NAME: "new"}
+
+
+def test_a_list_that_only_ever_shows_the_left_over_leaves_the_live_index(new_index):
+    hub = Hub({NAME: "old", f"new-{NAME}": "half"}, late=99)
+    with pytest.raises(RuntimeError, match="not listed yet"):
+        hub.upload(new_index)
+    assert hub.files == {NAME: "old", f"new-{NAME}": "new"}
 
 
 def test_an_upload_that_breaks_off_leaves_the_live_index(new_index):
