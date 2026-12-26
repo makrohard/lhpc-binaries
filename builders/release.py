@@ -64,12 +64,14 @@ class Release:
         """Put `path` into the release under its own name. The live file goes only when the new one is complete."""
         name, beside = path.name, path.with_name(f"new-{path.name}")
         shutil.copyfile(path, beside)
+        left = self._ids().get(beside.name)     # of an upload that broke off; a late list can still show it
         self._gh("release", "upload", self.tag, str(beside), "--clobber")
         new = None
         for wait in (2, 5, 15, None):
             try:
                 ids = self._ids()
-                new = ids.get(beside.name, new)
+                if ids.get(beside.name, left) != left:
+                    new = ids[beside.name]
                 if new is None:
                     raise RuntimeError(f"{beside.name} is not listed yet")
                 if ids.get(name) != new:        # else a try whose answer was lost has switched them
