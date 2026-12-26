@@ -342,8 +342,9 @@ if v3:
     if err:
         sys.exit("FAIL: " + err)
     if os.environ["WAITING"]:
-        # One run, one build: the test lab and publish-waiting know a build by its run id alone. So the waiting file
-        # is written once and never replaced, and a run that is run again has nothing to add to its first build.
+        # One run, one build while the first one waits or is public: the test lab and publish-waiting know a build by
+        # its run id alone. So the waiting file is written once and never replaced, and a run that is run again has
+        # nothing to add to its first build.
         known = list(idx["stacks"].values())
         try:
             known += json.loads(release.read_asset(os.environ["WAITING"]))["stacks"].values()

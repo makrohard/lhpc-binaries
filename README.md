@@ -192,10 +192,10 @@ It runs in the publisher's own concurrency group and refuses rather than guesses
 Nothing from an artifact is executed: names, bytes and hashes only.
 
 An index is replaced by a new file beside it: `new-<number>-<name>` goes up first, then the live file is deleted and the
-new one renamed. A run that ends between those two calls leaves the release without that index: every later publish
-refuses, and for `index-v3.json` no box with LHPC 0.12.11 or later can install or update a binary. The run's log then has
-the command that puts the new file in its place, `gh api -X PATCH …`: run it once. When it fails because the name is
-taken, the index is there; run the publish again.
+new one renamed. A run that ends between those two calls leaves the release without that index: every later publish into
+that index refuses, and for `index-v3.json` no box with LHPC 0.12.11 or later can install or update a binary. The run's
+log then has the command that puts the new file in its place, `gh api -X PATCH …`: run it once. When it fails because
+the name is taken, the index is there; run the publish again.
 
 `mode` = `withdraw-v3` removes entries from `index-v3.json` instead, each named by its exact key
 in `keys_json` (`{"<stack>": [[filename, sha256, fp, comp], …]}`, the release bot's `entry_key`:

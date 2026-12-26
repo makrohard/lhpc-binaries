@@ -24,6 +24,7 @@ class Hub(release_mod.Release):
         self.files, self.fail, self.lost, self.number = dict(files), dict(fail or {}), lost, itertools.count(10)
         self.ids = {n: next(self.number) for n in self.files}
         self.late, self.before, self.lists = late, dict(self.ids), 0
+        self.seen, self.at = [], lambda call: None      # the calls so far; a test's own step when a call comes in
         Hub.last = self
 
     def run(self, cmd, **kw):
@@ -31,6 +32,8 @@ class Hub(release_mod.Release):
         args = cmd[1:]
         call = args[2] if args[:2] == ["api", "-X"] else args[1] if args[0] == "release" else \
             "list" if "/tags/" in args[1] else "GET"
+        self.seen.append(call)
+        self.at(call)
         if call == "upload" and "--clobber" in args:    # gh deletes the file of that name first, then uploads
             self.files.pop(os.path.basename(args[3]), None)
             self.ids.pop(os.path.basename(args[3]), None)
@@ -125,14 +128,31 @@ def test_a_call_that_fails_during_the_switch_is_tried_again(new_index, call, los
                                         ("PATCH", {f"new-7-{NAME}": "new"})])
 def test_a_switch_that_never_works_has_named_the_command_that_ends_it(new_index, capsys, call, left):
     """Printed before the live file goes, so it stands in the job's log also when the runner dies in between."""
-    hub = Hub({NAME: "old"}, fail={call: 99})
+    hub, printed = Hub({NAME: "old"}, fail={call: 99}), []
+    hub.at = lambda c: c == "DELETE" and printed.append(capsys.readouterr().out)
     with pytest.raises(RuntimeError, match=f"-X {call} "):
         hub.upload(new_index)
     assert hub.files == left
-    command = capsys.readouterr().out.split(": gh ")[1].split()
+    command = printed[0].split(": gh ")[1].split()      # what the log had when the first deletion came in
     hub.fail = {}
     if call == "PATCH":
         assert hub.run(["gh", *command]).returncode == 0 and hub.files == {NAME: "new"}
+
+
+def test_a_deletion_that_took_effect_counts_at_its_first_404(new_index):
+    """Its answer was lost, the next tries get 404 and the last one a 502: the rename follows the first 404."""
+    hub = Hub({NAME: "old"}, fail={"DELETE": 1}, lost=True)
+    hub.at = lambda call: hub.seen.count("DELETE") == 4 and hub.fail.update(DELETE=1)
+    hub.upload(new_index)
+    assert hub.files == {NAME: "new"} and hub.seen[-3:] == ["DELETE", "DELETE", "PATCH"]
+
+
+def test_a_rename_that_gets_404_is_no_success(new_index):
+    """A 404 is taken as done for the deletion alone: here the new file is gone before its rename."""
+    hub = Hub({NAME: "old"})
+    hub.at = lambda call: call == "PATCH" and hub.ids.pop(f"new-7-{NAME}", None)
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        hub.upload(new_index)
 
 
 def test_a_file_whose_upload_broke_off_is_not_there(monkeypatch):

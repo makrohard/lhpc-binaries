@@ -32,10 +32,10 @@ class Release:
     def __init__(self, repo: str, tag: str):
         self.repo, self.tag = repo, tag
 
-    def _gh(self, *args: str, waits: tuple = ()) -> bytes:
+    def _gh(self, *args: str, waits: tuple = (), gone_is_done: bool = False) -> bytes:
         for wait in (*waits, None):
             r = subprocess.run(["gh", *args], capture_output=True, check=False)
-            if r.returncode == 0:
+            if r.returncode == 0 or gone_is_done and b"HTTP 404" in r.stderr:
                 return r.stdout
             if wait is None:
                 raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
@@ -82,12 +82,8 @@ class Release:
         assets = f"repos/{self.repo}/releases/assets"
         rename = ("api", "-X", "PATCH", f"{assets}/{ids[beside.name]}", "-f", f"name={name}")
         print(f"should this end without {name} in the release, this puts it there: gh {' '.join(rename)}", flush=True)
-        if name in ids:
-            try:
-                self._gh("api", "-X", "DELETE", f"{assets}/{ids[name]}", waits=SWITCH_WAITS)
-            except RuntimeError as exc:
-                if "HTTP 404" not in str(exc):      # 404: a try whose answer was lost has deleted it
-                    raise
+        if name in ids:     # 404 at any try: a try whose answer was lost has deleted it
+            self._gh("api", "-X", "DELETE", f"{assets}/{ids[name]}", waits=SWITCH_WAITS, gone_is_done=True)
         try:
             self._gh(*rename, waits=SWITCH_WAITS)
         except RuntimeError:                        # or a try whose answer was lost has renamed it

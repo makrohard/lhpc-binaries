@@ -259,7 +259,8 @@ def test_a_program_build_waits_and_leaves_the_public_index_alone(tmp_path):
 @pytest.mark.parametrize("build, run, refused", [(8, "4242", True), (7, "4242", False), (8, "4243", False)],
                          ids=["another-build", "same-build", "another-run"])
 def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build, run, refused):
-    """The test lab and publish-waiting know a build by its run id: no untested one gets the id of a tested one."""
+    """The test lab and publish-waiting know a build by its run id: while the first build waits or is public, no
+    untested one gets the id of a tested one."""
     first = _publish({"schema": 3, "stacks": {}}, dict(_entry(build, sid="meshcom"), build_run=f"{run}.1"), "meshcom")
     out = _merge_step(tmp_path, first if public else {"schema": 3, "stacks": {}}, run=("4242", "2"),
                       waiting=first if not public and run == "4242" else None)
