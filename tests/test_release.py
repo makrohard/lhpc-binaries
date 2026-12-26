@@ -103,6 +103,15 @@ def test_a_switch_that_never_works_names_the_complete_file_it_leaves(new_index, 
     assert hub.files == left
 
 
+def test_a_file_whose_upload_broke_off_is_not_there(monkeypatch):
+    rel = release_mod.Release("o/r", "binaries")
+    monkeypatch.setattr(rel, "_gh", lambda *args, **kw: json.dumps({"assets": [
+        {"name": "waiting-1.json", "id": 1, "state": "starter"}, {"name": NAME, "id": 2, "state": "uploaded"}]}))
+    assert rel.asset_names() == [NAME]
+    with pytest.raises(FileNotFoundError):
+        rel.read_asset("waiting-1.json")
+
+
 @pytest.mark.parametrize("tag, asset", [("binaries", "1"), ("binaries-2", "2")])
 def test_a_package_is_read_in_the_release_its_url_names(monkeypatch, tag, asset):
     """Both releases have a file of that name. Only the named one is asked: `binaries-2` may not exist yet."""

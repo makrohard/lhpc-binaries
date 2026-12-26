@@ -41,10 +41,11 @@ class Release:
             time.sleep(wait)
 
     def _ids(self, tag: str = "") -> dict:
-        """{name: asset id} of every file in the release (or in the release `tag`)."""
+        """{name: asset id} of every complete file in the release (or in the release `tag`): an upload that broke off
+        leaves its name behind, in the state "starter"."""
         meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{tag or self.tag}",
                                    waits=READ_WAITS))
-        return {a["name"]: a["id"] for a in meta["assets"]}
+        return {a["name"]: a["id"] for a in meta["assets"] if a.get("state") != "starter"}
 
     def asset_names(self) -> list:
         return list(self._ids())
