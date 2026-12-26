@@ -111,12 +111,13 @@ def test_every_named_run_goes_public_in_one_upload(monkeypatch):
         assert dict(now, published_at="") == dict(entry, published_at="")
 
 
-def test_of_two_builds_of_one_stack_the_later_run_is_the_newest(monkeypatch):
+def test_of_two_builds_of_one_stack_the_later_run_is_the_newest():
     """Both get the same time, and a box takes the first of equal stamps."""
     first, second = _entry("daemon", 9, pin="a"), _entry("daemon", 10)
     rel = FakeRelease({}, [("daemon", first), ("daemon", second)])
-    assert _run(monkeypatch, rel, "10 9") == 0
-    assert [e["build_run"] for e in rel.stacks()["daemon"]] == ["10.1", "9.1"]
+    now = "2026-12-30T10:00:00Z"
+    pw.publish_waiting({10, 9}, rel, now)
+    assert [(e["build_run"], e["published_at"]) for e in rel.stacks()["daemon"]] == [("10.1", now), ("9.1", now)]
 
 
 def test_a_repeat_is_done(monkeypatch, capsys):

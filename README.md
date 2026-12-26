@@ -61,9 +61,9 @@ index-v3 of that one entry. No controller reads that file, so no box installs th
    (`amd64-resolute`) runs in no lab job; `install-pc` installs it once it is public.
 3. Green: **publish-waiting** here with `runs` = the same ids. It moves all entries into `index-v3.json` in one
    upload with `published_at` = now, reads the index back and deletes the files. A run without a waiting file or a
-   public entry, a missing or changed artifact, or a later build of the same stack and target that is public already
-   stops it with nothing changed; a repeat changes nothing either. A run has one build: when it is run again and
-   makes another one, its publish job refuses that. Start a new **build-binary** run instead.
+   public entry, a missing or changed artifact of a waiting build, or a later build of the same stack and target that
+   is public already stops it with nothing changed; a repeat leaves the index as it is. A run has one build: when it is
+   run again and makes another one, its publish job refuses that. Start a new **build-binary** run instead.
 
 A build that fails in the lab needs nothing: its file stays unread.
 
@@ -137,8 +137,9 @@ commit and container digest it was produced from.
 ## Updating a binary
 Actions → **build-binary** → Run workflow → pick the `stack`, paste an **exact 40-hex
 loraham-pi-control commit SHA** as `lhpc_ref` (the immutable recipe a publishing build is built
-from), optionally set `source_commit`, and Run. No controller change, no manifest edit, no keys. The build then
-waits: the test lab and publish-waiting make it public (see Waiting builds).
+from), optionally set `source_commit`, and Run. No controller change, no manifest edit, no keys. A build for
+`index-v3.json` then waits: the test lab and publish-waiting make it public (see Waiting builds). A meshtastic-web
+client is public at once.
 
 `lhpc_ref` is **required** and, for a build that publishes, must be a full commit SHA — the recipe
 is pinned into the artifact's provenance. A branch/tag is accepted **only** with `smoke_test=false`,
