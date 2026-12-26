@@ -21,7 +21,8 @@ pytestmark = pytest.mark.requires_zstd      # the MeshCom artifact is read with 
 PUBLISH = (ROOT / "builders" / "publish.sh").read_text()
 RETRY = (ROOT / "builders" / "retry.sh").read_text() + "\n"      # publish.sh sources it in its first part
 REPO = "makrohard/lhpc-binaries"
-# $HUB/<release>/<file>; an empty file is what a broken upload leaves (state "starter"). BREAK names the upload that breaks.
+# $HUB/<release>/<file>; an empty file is what a broken upload leaves (state "starter"). BREAK names the upload that breaks,
+# HIDE the file no list shows.
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, pathlib, shutil, sys
 a, hub = sys.argv[1:], pathlib.Path(os.environ["HUB"])
@@ -39,7 +40,7 @@ if a[0] == "release":
     elif a[1] == "upload":
         name = os.path.basename(a[3])
         if (rel / name).exists() and "--clobber" not in a:
-            sys.exit("asset under the same name already exists: " + name)
+            sys.exit("HTTP 422: already_exists " + name)
         if name == os.environ.get("BREAK"):
             (rel / name).write_bytes(b"")
             sys.exit("HTTP 502")
@@ -51,7 +52,7 @@ if a[0] == "release":
 elif "/releases/tags/" in a[-1]:
     rel = hub / a[-1].rpartition("/")[2]
     print(json.dumps({"assets": [{"name": p.name, "id": rel.name + ":" + p.name, "state": "uploaded" if p.stat().st_size
-                                  else "starter"} for p in rel.iterdir()]}))
+                                  else "starter"} for p in rel.iterdir() if p.name != os.environ.get("HIDE")]}))
 else:
     path = next(x for x in a if "/releases/assets/" in x).rpartition("/")[2].split(":")
     file = hub.joinpath(*path)
@@ -120,34 +121,33 @@ class World:
 
 def test_a_package_and_its_source_are_uploaded_once(tmp_path):
     w = World(tmp_path)
-    every_time = [w.provenance, "new-waiting-4242.json"]
-    for uploads in ([w.source, w.package, *every_time], every_time):
+    for uploads in ([w.source, w.package, w.provenance, "waiting-4242.json"], [w.provenance]):
         out = w.publish()
         assert out.returncode == 0, out.stderr
         assert re.findall(r"^release upload \S+ (\S+)", w.calls.read_text(), re.M) == uploads
 
 
-def test_a_repeat_whose_upload_breaks_off_leaves_the_tested_build_waiting(tmp_path):
-    """Without it the run would have no build on record, and its next attempt could put any other one there."""
-    w = World(tmp_path)
-    assert w.publish().returncode == 0
-    tested = w.entry()
-    assert w.publish(breaks="new-waiting-4242.json", GITHUB_RUN_ATTEMPT="2").returncode != 0
-    assert w.entry() == tested
-    assert w.publish(GITHUB_RUN_ATTEMPT="3").returncode == 0
-    assert (w.entry()["sha256"], w.entry()["build_run"]) == (tested["sha256"], "4242.3")
-
-
-def test_a_switch_that_ends_half_way_still_holds_the_run_to_its_build(tmp_path):
-    """Its runner was lost after the waiting file was deleted and before the new one had its name."""
+def test_a_waiting_build_is_never_replaced(tmp_path):
+    """The test lab passes a build by its run id. The run's next attempt adds nothing to the same build, and another one
+    is refused, by GitHub itself when the list of files does not show the first one."""
     w, other = World(tmp_path / "a"), World(tmp_path / "b", source=b"another build")
     assert w.publish().returncode == 0
     tested, other.hub = w.entry(), w.hub
-    (w.hub / "binaries" / "waiting-4242.json").rename(w.hub / "binaries" / "new-waiting-4242.json")
-    out = other.publish(GITHUB_RUN_ATTEMPT="2")
-    assert out.returncode != 0 and "another build" in out.stderr
-    assert w.publish(GITHUB_RUN_ATTEMPT="3").returncode == 0
-    assert w.entry()["sha256"] == tested["sha256"]
+    again = w.publish(GITHUB_RUN_ATTEMPT="2")
+    assert again.returncode == 0 and "nothing to do" in again.stdout, again.stderr
+    for hidden, said in ("", "another build"), ("waiting-4242.json", "already_exists waiting-4242.json"):
+        out = other.publish(GITHUB_RUN_ATTEMPT="3", HIDE=hidden)
+        assert out.returncode != 0 and said in out.stderr
+    assert w.entry() == tested and tested["build_run"] == "4242.1"
+
+
+def test_a_run_whose_waiting_file_broke_off_is_not_repeated(tmp_path):
+    """Nothing is deleted under that name: a late list can show a complete file as one that broke off."""
+    w = World(tmp_path)
+    assert w.publish(breaks="waiting-4242.json").returncode != 0
+    again = w.publish(GITHUB_RUN_ATTEMPT="2")
+    assert again.returncode != 0 and "start a new build-binary run" in again.stderr
+    assert w.files()["waiting-4242.json"] == 0 and "DELETE" not in w.calls.read_text()
 
 
 BOTH = pytest.mark.parametrize("release", ["binaries", "binaries-2"])

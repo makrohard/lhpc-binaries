@@ -361,21 +361,19 @@ if v3:
     if err:
         sys.exit("FAIL: " + err)
     if os.environ["WAITING"]:
-        # One run, one build: the test lab and publish-waiting know a build by its run id alone, so a run that is
-        # run again cannot put another build in the place of the tested one.
-        def of_run(index):
-            return {e["sha256"] for entries in index["stacks"].values() for e in entries
-                    if e.get("build_run", "").partition(".")[0] == os.environ["GITHUB_RUN_ID"]}
-        made = of_run(idx)
-        for held in (os.environ["WAITING"], "new-" + os.environ["WAITING"]):    # new-: its switch broke off
-            try:
-                made |= of_run(json.loads(Release(repo, rel).read_asset(held)))
-            except FileNotFoundError:
-                pass
+        # One run, one build: the test lab and publish-waiting know a build by its run id alone. So the waiting file
+        # is written once and never replaced, and a run that is run again has nothing to add to its first build.
+        known = list(idx["stacks"].values())
+        try:
+            known += json.loads(Release(repo, rel).read_asset(os.environ["WAITING"]))["stacks"].values()
+        except FileNotFoundError:
+            pass
+        made = {e["sha256"] for entries in known for e in entries
+                if e.get("build_run", "").partition(".")[0] == os.environ["GITHUB_RUN_ID"]}
         if made - {frag["sha256"]}:
             sys.exit("FAIL: this run has made another build already -- start a new build-binary run")
-        if of_run(idx):
-            sys.exit(0)     # no dist-index.json: publish-waiting would move a waiting file as a new build
+        if made:
+            sys.exit(0)     # no dist-index.json: nothing to upload
     text = json.dumps(merge_v3(idx, stack, frag), indent=2, sort_keys=True)
     err = v3_size_error(text)
     if err:
@@ -404,10 +402,14 @@ with open("dist-SHA256SUMS", "w") as fh:
 print(json.dumps(idx, indent=2))
 PY
 if [ -n "$WAITING" ]; then
-  if [ ! -f dist-index.json ]; then echo "this run's build is public already: nothing to do"; exit 0; fi
+  if [ ! -f dist-index.json ]; then echo "this run's build waits or is public already: nothing to do"; exit 0; fi
   mv dist-index.json "$WAITING"
-  # A re-run puts the same build there again; the file the test lab knows goes only when the new one is complete.
-  python3 "${BUILDERS_DIR:-builders}/release.py" "$REPO" "$REL" "$WAITING"
+  # Never with --clobber: GitHub refuses a second file of a name, also when the list read above did not show the first.
+  gh release upload "$REL" "$WAITING" || {
+    echo "FAIL: the upload of $WAITING broke off, or the file is there already. Run this job again; if it ends here again," \
+      "start a new build-binary run" >&2
+    exit 1
+  }
   echo "waiting: ${FNAME} is in release '$PKG_REL', its entry in $WAITING (index-v3 unchanged; publish-waiting makes it public)"
   exit 0
 fi

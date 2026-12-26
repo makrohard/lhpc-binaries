@@ -277,8 +277,8 @@ def test_a_run_that_is_run_again_keeps_the_build_it_made(tmp_path, public, build
         assert after == (None if public else first)
     else:
         assert out.returncode == 0, out.stderr
-        if public and run == "4242":
-            assert after is None, "a repeat of publish-waiting would move it as a new build"
+        if run == "4242":       # public: a repeat of publish-waiting would move a waiting file as a new build
+            assert after == (None if public else first) and "nothing to do" in out.stdout
         else:
             assert [(e["build_run"], e["sha256"]) for e in after["stacks"]["meshcom"]] == [("4242.2", f"{7:064x}")]
 
@@ -307,8 +307,7 @@ def test_a_publish_for_an_older_controller_still_switches_index_json(tmp_path):
 # ---- build_run: which workflow run (id + attempt) published an entry ----
 
 def test_the_published_entry_names_its_run_and_attempt(tmp_path):
-    """A release bot tells its own entry from another run's identical build by this field; a re-run
-    of one workflow run is another attempt, so the attempt is part of it."""
+    """A release bot tells its own entry from another run's identical build by this field."""
     live = _publish({"schema": 3, "stacks": {}}, _entry(1))
     out = _merge_step(tmp_path, ["index.json", "index-v3.json"], live, run=("4242", "3"))
     assert out.returncode == 0, out.stderr
