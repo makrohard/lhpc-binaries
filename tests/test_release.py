@@ -22,7 +22,7 @@ class Hub(release_mod.Release):
         self.ids = {n: 10 + i for i, n in enumerate(self.files)}
         self.late, self.before = late, dict(self.ids)
 
-    def _gh(self, *args, binary=False):
+    def _gh(self, *args, waits=()):
         call = args[2] if args[:2] == ("api", "-X") else args[1] if args[0] == "release" else "list"
         if call == "upload" and "--clobber" in args:    # gh deletes the file of that name first, then uploads
             self.files.pop(os.path.basename(args[3]), None)
@@ -124,7 +124,7 @@ def test_a_package_is_read_in_the_release_its_url_names(monkeypatch, tag, asset)
     """Both releases have a file of that name. Only the named one is asked: `binaries-2` may not exist yet."""
     asked = []
 
-    def gh(self, *args, binary=False):
+    def gh(self, *args, waits=()):
         asked.append(args[-1])
         if "/tags/" in args[-1]:
             return json.dumps({"assets": [{"name": "p", "id": {"binaries": 1, "binaries-2": 2}[args[-1].split("/")[-1]]}]})

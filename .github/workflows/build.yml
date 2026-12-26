@@ -1,15 +1,17 @@
-# One-click binary builder — hardened three-job pipeline.
+# One-click binary builder: build, runtime-test, source-check (meshcom only), publish.
 #
 # Security model (audit-driven):
 #   * The BUILD job executes untrusted upstream build systems. It runs with contents: read,
 #     a credential-free checkout (persist-credentials: false), and the container sees ONLY
 #     read-only builder scripts/keyrings plus a separate writable /out — never .git, never a
 #     writable checkout, never a token. Result leaves via a GitHub Actions artifact.
-#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN Trixie with ONLY the declared
-#     runtime_deps installed (the build container is full of toolchains and proves nothing).
+#   * The RUNTIME-TEST job proves the artifact runs on a CLEAN container of the target with the
+#     declared runtime_deps and the test harness's own tools (the build container is full of toolchains
+#     and proves nothing); meshtastic-web has a smoke test of its own there (builders/web-smoke.sh).
+#   * The SOURCE-CHECK job rebuilds the meshcom artifact's QEMU offline from its source companion.
 #   * The PUBLISH job is the only one with contents: write. It re-checks out this repo at the
 #     exact workflow SHA, validates + re-hashes everything it received, NEVER executes anything
-#     from the artifact, publishes content-addressed assets, and uploads index.json LAST under
+#     from the artifact, publishes content-addressed assets, and uploads the index LAST under
 #     a single GLOBAL concurrency group (serialized across all stacks).
 #   * Dispatch inputs reach scripts only as environment variables (step `env:`), never pasted
 #     into a `run:` script.
@@ -91,6 +93,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
             -e SOURCE_COMMIT \
@@ -158,6 +162,8 @@ jobs:
           TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
             -e SMOKE_TEST \
@@ -193,6 +199,8 @@ jobs:
         if: github.event.inputs.stack == 'meshcom'
         run: |
           set -euo pipefail
+          source builders/retry.sh
+          retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --name srcdeps "${CONTAINER_IMAGE}" bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gcc g++ python3 python3-venv ninja-build meson pkg-config binutils flex bison zstd curl ca-certificates \
             libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev libgcrypt20-dev >/dev/null"

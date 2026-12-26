@@ -5,6 +5,7 @@
 # scripts that control the build, and SOURCE-METADATA. Written deterministically to
 # <dist>/meshcom-qemu-source-<sha256>.tar.zst; prints that file name on stdout.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 QR="$1"; QBIN="$2"; DIST="$3"
 BQ="$QR/scripts/build-qemu.sh"
 val() { sed -n "s/^$1=\"\\([^\"]*\\)\".*/\\1/p" "$BQ" | head -1; }   # value up to the closing quote
@@ -14,13 +15,14 @@ Q_REMOTE="$(val QEMU_REMOTE)"; Q_TAG="$(val QEMU_TAG)"; Q_COMMIT="$(val QEMU_COM
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 S="$W/meshcom-qemu-source"; mkdir -p "$S/lhpc-build/patches"
 echo "==> QEMU source companion: $Q_REMOTE $Q_TAG ($Q_COMMIT)" >&2
-git clone --quiet --depth 1 --branch "$Q_TAG" "$Q_REMOTE" "$S/qemu"
+retry 3 git clone --quiet --depth 1 --branch "$Q_TAG" "$Q_REMOTE" "$S/qemu"
 [ "$(git -C "$S/qemu" rev-parse HEAD)" = "$Q_COMMIT" ] || { echo "FAIL: QEMU tag does not resolve to the pinned commit" >&2; exit 6; }
 for p in "$QR"/patches/qemu/*.patch; do
   [ -f "$p" ] || continue
   git -C "$S/qemu" apply "$p"; cp "$p" "$S/lhpc-build/patches/"
 done
 # The subprojects QEMU's configure downloads and compiles into this binary (the others are in-tree).
+# One try: after a fetch that broke off, a second `meson subprojects download` calls the empty folder done.
 ( cd "$S/qemu" && meson subprojects download berkeley-softfloat-3 berkeley-testfloat-3 dtc keycodemapdb >&2 )
 rm -rf "$S/qemu/.git" "$S"/qemu/subprojects/*/.git
 

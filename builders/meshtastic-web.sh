@@ -4,6 +4,7 @@
 # it is. A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published. The artifact holds only
 # the client as meshtasticd serves it (gunzipped), under build/tools/meshtastic-web/web/.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 
 DIST=/out
 UPSTREAM=https://github.com/meshtastic/web
@@ -26,22 +27,27 @@ JDK_SHA256=8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1
 
 WORK="$(mktemp -d)"
 TAR="$WORK/build.tar"
+
+latest_release() {   # upstream's newest release tag; by way of a file, so an answer that broke off is never parsed
+  curl -fsSL --retry 3 --retry-all-errors -o "$WORK/latest.json" "https://api.github.com/repos/meshtastic/web/releases/latest" \
+    && python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag_name"])' "$WORK/latest.json"
+}
 if [ "$CHANNEL" = dev ]; then
   if [ -n "${SOURCE_COMMIT:-}" ]; then
     WEB_COMMIT="$SOURCE_COMMIT"
     echo "==> dev: $UPSTREAM commit $WEB_COMMIT (source_commit: DIAGNOSTIC, never published)"
   else
-    WEB_COMMIT="$(git ls-remote "$UPSTREAM" refs/heads/main | cut -f1)"
+    WEB_COMMIT="$(retry 3 git ls-remote "$UPSTREAM" refs/heads/main | cut -f1)"
     [[ "$WEB_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: could not resolve $UPSTREAM main" >&2; exit 4; }
     echo "==> dev: $UPSTREAM main = $WEB_COMMIT"
   fi
   git init -q "$WORK/web"
-  git -C "$WORK/web" fetch -q --depth 1 "$UPSTREAM" "$WEB_COMMIT"
+  retry 3 git -C "$WORK/web" fetch -q --depth 1 "$UPSTREAM" "$WEB_COMMIT"
   git -C "$WORK/web" -c advice.detachedHead=false checkout -q FETCH_HEAD
   [ "$(git -C "$WORK/web" rev-parse HEAD)" = "$WEB_COMMIT" ] || { echo "FAIL: checkout is not $WEB_COMMIT" >&2; exit 4; }
 
   echo "==> Node $NODE_VERSION (sha256-pinned)"
-  curl -fsSL --retry 3 -o "$WORK/node.tar.xz" \
+  curl -fsSL --retry 3 --retry-all-errors -o "$WORK/node.tar.xz" \
     "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-arm64.tar.xz"
   echo "$NODE_SHA256  $WORK/node.tar.xz" | sha256sum -c - >/dev/null || { echo "FAIL: Node tarball sha256 mismatch" >&2; exit 4; }
   mkdir -p /opt/node && tar -xJf "$WORK/node.tar.xz" -C /opt/node --strip-components=1
@@ -49,7 +55,7 @@ if [ "$CHANNEL" = dev ]; then
   corepack enable                                   # pnpm at the version upstream's packageManager names
 
   echo "==> JDK $JDK_VERSION (sha256-pinned)"
-  curl -fsSL --retry 3 -o "$WORK/jdk.tar.gz" \
+  curl -fsSL --retry 3 --retry-all-errors -o "$WORK/jdk.tar.gz" \
     "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JDK_VERSION/+/%2B}/OpenJDK21U-jdk_aarch64_linux_hotspot_${JDK_VERSION/+/_}.tar.gz"
   echo "$JDK_SHA256  $WORK/jdk.tar.gz" | sha256sum -c - >/dev/null || { echo "FAIL: JDK tarball sha256 mismatch" >&2; exit 4; }
   mkdir -p /opt/jdk && tar -xzf "$WORK/jdk.tar.gz" -C /opt/jdk --strip-components=1
@@ -57,24 +63,22 @@ if [ "$CHANNEL" = dev ]; then
   java -version
 
   echo "==> Upstream recipe"
-  (cd "$WORK/web" && pnpm install --frozen-lockfile)
+  (cd "$WORK/web" && pnpm install --frozen-lockfile)   # no retry around it: pnpm repeats a failed fetch itself
   (cd "$WORK/web/apps/web" && pnpm run build && pnpm run package)
   cp "$WORK/web/apps/web/dist/build.tar" "$TAR"
-  LATEST="$(curl -fsSL "https://api.github.com/repos/meshtastic/web/releases/latest" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+  LATEST="$(latest_release)"
   [[ "$LATEST" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: unexpected release tag '$LATEST'" >&2; exit 4; }
   WEB_VERSION="nightly-${LATEST}-${WEB_COMMIT:0:12}"   # upstream's own nightly label
 else
-  WEB_VERSION="$(curl -fsSL "https://api.github.com/repos/meshtastic/web/releases/latest" \
-                 | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+  WEB_VERSION="$(latest_release)"
   [[ "$WEB_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "FAIL: unexpected release tag '$WEB_VERSION'" >&2; exit 4; }
-  WEB_COMMIT="$(git ls-remote "$UPSTREAM" "refs/tags/$WEB_VERSION*" \
+  WEB_COMMIT="$(retry 3 git ls-remote "$UPSTREAM" "refs/tags/$WEB_VERSION*" \
                 | python3 -c 'import sys; sys.path.insert(0, "/builders")
 from lib_web import peeled_commit
 print(peeled_commit(sys.stdin.read(), sys.argv[1]) or "")' "$WEB_VERSION")"
   [ -n "$WEB_COMMIT" ] || { echo "FAIL: tag $WEB_VERSION does not resolve to a commit" >&2; exit 4; }
   echo "==> stable: $WEB_VERSION = $WEB_COMMIT"
-  curl -fsSL --retry 3 -o "$TAR" "$UPSTREAM/releases/download/$WEB_VERSION/build.tar"
+  curl -fsSL --retry 3 --retry-all-errors -o "$TAR" "$UPSTREAM/releases/download/$WEB_VERSION/build.tar"
 fi
 
 echo "==> Stage the served tree"

@@ -28,7 +28,7 @@ SERVED=/rt/web/build/tools/meshtastic-web/web
 
 echo "==> The meshtasticd it is paired with (index-v3, the fragment's meshtastic commit)"
 PIN="$(fv "['components']['meshtastic']")"
-curl -fsSL --retry 3 -o /rt/index-v3.json "$INDEX_V3_URL"
+curl -fsSL --retry 3 --retry-all-errors -o /rt/index-v3.json "$INDEX_V3_URL"
 read -r MURL MSHA MDEPS < <(python3 - "$PIN" <<'PY'
 import json, sys
 sys.path.insert(0, "/builders")
@@ -44,7 +44,7 @@ print(e["url"], e["sha256"], ",".join(e["runtime_deps"]) or "-")
 PY
 )
 echo "meshtasticd $PIN: $MURL"
-curl -fsSL --retry 3 -o /rt/mtd.tar.zst "$MURL"
+curl -fsSL --retry 3 --retry-all-errors -o /rt/mtd.tar.zst "$MURL"
 echo "$MSHA  /rt/mtd.tar.zst" | sha256sum -c - >/dev/null || { echo "FAIL: meshtasticd tarball sha256 mismatch" >&2; exit 3; }
 if [ "$MDEPS" != "-" ]; then
   read -ra PKGS <<<"${MDEPS//,/ }"          # names the validator allowed: [A-Za-z0-9.+-]

@@ -19,6 +19,7 @@ from lib_index import load_index_v3  # noqa: E402
 pytestmark = pytest.mark.requires_zstd      # the MeshCom artifact is read with `tar --zstd`
 
 PUBLISH = (ROOT / "builders" / "publish.sh").read_text()
+RETRY = (ROOT / "builders" / "retry.sh").read_text() + "\n"      # publish.sh sources it in its first part
 REPO = "makrohard/lhpc-binaries"
 # $HUB/<release>/<file>; an empty file is what a broken upload leaves (state "starter"). BREAK names the upload that breaks.
 FAKE_GH = '''#!/usr/bin/env python3
@@ -104,7 +105,7 @@ class World:
                "FNAME": self.package, "SHA": self.sha, "PROV_NAME": self.provenance, "INDEX_NAME": "index-v3.json",
                "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "1", "TMPDIR": str(self.tmp), **consts}
         self.calls.write_text("")
-        return subprocess.run(["bash", "-euo", "pipefail", "-c", PUBLISH.split(head)[1]], env=env, cwd=self.tmp,
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", RETRY + PUBLISH.split(head)[1]], env=env, cwd=self.tmp,
                               capture_output=True, text=True, timeout=60)
 
     def files(self, release="binaries"):

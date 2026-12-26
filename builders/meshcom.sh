@@ -19,10 +19,10 @@ echo "meshcom-qemu   : $Q_REMOTE @ $COMMIT -> $Q_PATH"
 echo "meshcom-bridge : $B_REMOTE @ $B_PIN -> $B_PATH"
 
 echo "==> Clone sources"
-git clone --quiet "$Q_REMOTE" "$ROOT/$Q_PATH"
+retry 3 git clone --quiet "$Q_REMOTE" "$ROOT/$Q_PATH"
 git -C "$ROOT/$Q_PATH" fetch --quiet origin "$COMMIT" 2>/dev/null || true
 git -C "$ROOT/$Q_PATH" -c advice.detachedHead=false checkout --quiet "$COMMIT"
-git clone --quiet "$B_REMOTE" "$ROOT/$B_PATH"
+retry 3 git clone --quiet "$B_REMOTE" "$ROOT/$B_PATH"
 git -C "$ROOT/$B_PATH" -c advice.detachedHead=false checkout --quiet "$B_PIN"
 HEAD="$(git -C "$ROOT/$Q_PATH" rev-parse HEAD)"
 [ "$HEAD" = "$COMMIT" ] || { echo "HEAD $HEAD != requested $COMMIT" >&2; exit 4; }

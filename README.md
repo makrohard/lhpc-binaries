@@ -3,7 +3,21 @@
 Prebuilt binaries for the **long-compiling** [lhpc](https://github.com/makrohard/loraham-pi-control)
 stacks, so a Raspberry Pi can install them in seconds instead of compiling for hours.
 
-Targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
+## Contents
+- [Targets](#targets)
+- [What's here](#whats-here)
+- [How a binary is produced](#how-a-binary-is-produced)
+- [index.json (schema 2)](#indexjson-schema-2)
+- [index-v3.json (schema 3)](#index-v3json-schema-3)
+- [meshtastic-web (index-v3.json only)](#meshtastic-web-index-v3json-only)
+- [Trust](#trust)
+- [Updating a binary](#updating-a-binary)
+- [Rolling back](#rolling-back)
+- [Scope](#scope)
+- [Licenses & attribution](#licenses--attribution)
+
+## Targets
+The build targets (dispatch input `target`, [builders/target.sh](builders/target.sh)):
 
 | Target | Userland | Stacks built | Index |
 |---|---|---|---|
@@ -22,9 +36,11 @@ directory`).
 - `.github/workflows/publish-waiting.yml` — makes builds public that the test lab has passed (Waiting builds, below).
 - `builders/` — the per-stack build recipes (run inside the target's digest-pinned container).
 - Binaries themselves are **GitHub Release assets** (not in the git tree), listed in `index.json`
-  (the Pi's entry per stack) and `index-v3.json` (every target's entries, newest first).
+  (the Pi's entry per stack, for controllers that still read it) and `index-v3.json` (every target's entries, newest first).
 
-## How a binary is produced (hardened three-job pipeline)
+## How a binary is produced
+Four jobs: 2 and 3 run after 1, 4 only when all three are green:
+
 1. **build** — GitHub's native runner of the target's CPU (arm64 or x64), compiling inside a digest-pinned
    **`debian:trixie`** or **`ubuntu:26.04`** container. The container executes UNTRUSTED upstream build systems, so it
    sees only read-only builder scripts and a separate output directory — **no git checkout, no
@@ -34,16 +50,20 @@ directory`).
    the artifact (`smoke_test=false` produces a build-only diagnostic that can never be
    published). Result leaves as a workflow artifact (links and special files are dropped first).
 2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
-   build toolchain installs ONLY the declared `runtime_deps`, extracts the tarball into a clean root,
+   build toolchain installs the declared `runtime_deps` and the test harness's own tools (a library
+   that only the harness brought in fails the test), extracts the tarball into a clean root,
    checks the full ELF dependency closure (an `aarch64-trixie` daemon must link lgpio: one built
    without it runs the USB sticks only), and runs the SAME smoke test again — proving the artifact
-   runs on a clean box of the target, not just in the build environment.
-3. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
+   runs on a clean box of the target, not just in the build environment. The web client has no
+   `runtime_deps` and a smoke test of its own ([meshtastic-web](#meshtastic-web-index-v3json-only)).
+3. **source-check** — meshcom only (the other stacks skip its steps): rebuilds the QEMU source companion
+   (see [Licenses](#licenses--attribution)) offline and boots the artifact's own firmware on the result.
+4. **publish** — the only job with `contents: write`, serialized across ALL stacks by a global
    concurrency group. It re-validates and RE-HASHES everything (never executing anything from
    the artifact), re-derives the provenance from LHPC in a venv that installs only LHPC's
    hash-locked `requirements.txt`, uploads the **content-addressed** asset
    `<stack>-<sha256>.tar.zst` (immutable, old assets retained) plus a plain-text provenance file
-   to the package release (Package releases, below),
+   (for meshcom the QEMU source companion goes up first) to the package release (Package releases, below),
    and uploads the index LAST: the one the `lhpc_ref` manifest's `[stack.binary] index_url` names.
    `index.json` is switched at once (the one it replaces is saved as `index.prev.json`). For
    `index-v3.json` the build waits first (next section); only a meshtastic-web client is public at once,
@@ -80,14 +100,14 @@ LHPC's test lab and the release bot have the same list. A further release goes i
 ## index.json (schema 2)
 `{schema: 2, stacks: {<stack>: {filename, url, sha256, size, built_from,
 components: {<lhpc component id>: <commit>}, lhpc_commit, builder_commit, target, os,
-container_digest, runtime_deps, smoke: {mode, result}, extract_to}}}` — the `components` map is
-the authoritative pin comparison for lhpc's binary channel; `built_from` is display-only.
+container_digest, runtime_deps, smoke: {mode, result}, extract_to}}}` — `components` holds the
+commits the artifact was built from; `built_from` is display-only.
 
 ## index-v3.json (schema 3)
-The index for controllers that pick the newest build compatible with them, beside `index.json`
-(which stays as it is for the controllers that read it; a v3 publish does not touch it,
-`SHA256SUMS` or `index.prev.json`). `{schema: 3, stacks: {<stack>: [<entry>, …]}}`, each list
-newest first. An entry is a schema-2 entry plus:
+The index the current lhpc reads
+([how it picks an entry](https://github.com/makrohard/loraham-pi-control/blob/main/docs/provenance.md#the-binary-channel)).
+A v3 publish does not touch `index.json`, `SHA256SUMS` or `index.prev.json`.
+`{schema: 3, stacks: {<stack>: [<entry>, …]}}`, each list newest first. An entry is a schema-2 entry plus:
 - `inputs`: `{<component id>: <sha256>}`, the digest of the `.lhpc-build-inputs` file inside the
   artifact (what the controller's `is_built` compares), computed by the publisher from the
   artifact, never taken from the build job. Keys: the components the artifact covers
@@ -99,12 +119,11 @@ newest first. An entry is a schema-2 entry plus:
 - `build_run`: `"<run id>.<run attempt>"` of the publishing workflow run (from the runner's
   `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`). Optional: entries published before it have none.
 
-A **composition** is (`target`, `components`, `inputs`). An entry that goes public is put first; an older
+A **composition** is (`target`, `components`, `inputs`, and the web client's `channel`). An entry that goes public is put first; an older
 entry of the same composition (a rebuild) is replaced, every other composition is kept. The
-history is never cut by a count, and assets are never deleted, so a controller that is several
-releases behind still finds its own build. One entry is about 1.6 KB; the controller reads at most
-1 MiB, and a publish that would grow the file past that is refused. `rollback-binary` restores
-`index.json` only; its `withdraw-v3` mode removes named entries from `index-v3.json` (see Rolling back).
+history is never cut by a count, and assets are never deleted. One entry is 1 to 2 KB; the
+controller reads at most 1 MiB, and a publish that would grow the file past that is refused.
+Any other entry leaves it only by `withdraw-v3` (see [Rolling back](#rolling-back)).
 A release without `index-v3.json` refuses the publish (an empty history would replace every
 stack's entries); a release's first one is uploaded by hand.
 
@@ -125,19 +144,19 @@ index-v3 meshtastic entry (publish that first). The smoke (runtime-test job, a c
 meshtasticd on SimRadio with `RootPath` = the client; headless Chromium connects through the client's own HTTP dialog
 (switching it to HTTPS as a user does where the client offers the choice: the client defaults local addresses to HTTP; a switch the client fixed on HTTPS is left as it is) and must show the node's long name (read from the daemon's log) as connected within 120 s; the same client with its
 main bundle truncated must FAIL that check. The publisher checks the client commit against upstream (a stable tag must
-name it; a dev commit must be on upstream `main`) and files the entry under the dispatched channel; a stable and a
-dev entry of one commit are two compositions.
+name it; a dev commit must be on upstream `main`) and files the entry under the dispatched channel.
 
 ## Trust
 Binaries are served from this **public** repo over HTTPS and verified by **sha256 + size**
-(recorded in `index.json`) on the Pi — the same trust anchor lhpc already uses for source. No
+(recorded in the index) on the box — the same trust anchor lhpc already uses for source. No
 signing keys. Every artifact records the exact source commits, lhpc recipe commit, builder
 commit and container digest it was produced from.
 
 ## Updating a binary
-Actions → **build-binary** → Run workflow → pick the `stack`, paste an **exact 40-hex
+Actions → **build-binary** → Run workflow → pick the `stack` and the `target`, paste an **exact 40-hex
 loraham-pi-control commit SHA** as `lhpc_ref` (the immutable recipe a publishing build is built
-from), optionally set `source_commit`, and Run. No controller change, no manifest edit, no keys. A build for
+from), for a native stack optionally set `source_commit`, and Run (the web client:
+[meshtastic-web](#meshtastic-web-index-v3json-only)). No controller change, no manifest edit, no keys. A build for
 `index-v3.json` then waits: the test lab and publish-waiting make it public (see Waiting builds). A meshtastic-web
 client is public at once.
 
@@ -147,16 +166,19 @@ which is a build-only diagnostic run that never reaches the release.
 
 ## Rolling back
 
-Every artifact ever published is still there (content-addressed, never clobbered) and the index
-each publish replaced is kept as `index.prev.json`. So pointing a stack back at an earlier
+`mode` = `restore` (the default) works on `index.json` only; `withdraw-v3` (below) on `index-v3.json`.
+
+Every artifact ever published is still there (content-addressed, never clobbered) and the `index.json`
+the last publish into it replaced is kept as `index.prev.json`. So pointing a stack back at an earlier
 build is a POINTER move, not a rebuild: Actions → **rollback-binary** → `stacks`
 (comma-separated), optionally `snapshot_json` (the index to restore from — blank means "undo
 the last publish") and `expect_json` (`{"<stack>": <the entry you published>}`).
 
 It runs in the publisher's own concurrency group and refuses rather than guesses:
 
-- the live entry must be the one the caller says it published — otherwise someone published in
-  between, and that is reported as a **conflict**, never overwritten;
+- with `expect_json`, the live entry must be the one it names — otherwise someone published in
+  between, and that is reported as a **conflict**, never overwritten; without it the run warns and
+  restores;
 - the entry it restores must pass the same validator a publish passes, its artifact must still
   exist in the release its `url` names, `binaries` or `binaries-2`, and its bytes must hash to the
   recorded sha256;
@@ -187,14 +209,15 @@ under another key (another publisher's entry) → the run fails and nothing is u
 already withdrawn. The upload is read back. Artifacts stay published.
 
 ## Scope
-`meshtastic` (meshtasticd, headless), `meshcom` (qemu-system-xtensa + firmware + bridge), `daemon`.
+`meshtastic` (meshtasticd, headless), `meshcom` (qemu-system-xtensa + firmware + bridge), `daemon` and
+`meshtastic-web` (the browser client).
 The trivial single-file and Python stacks stay source-built.
 
 ## Licenses & attribution
 
 The build tooling in this repo is MIT ([LICENSE](LICENSE)). The **release assets are builds of
 other projects**, each under its own license; the exact source commit of every component is
-recorded per artifact in `index.json` (`components` map) and in the `.provenance.txt` beside it.
+recorded per artifact in its index entry (`components` map) and in the `.provenance.txt` beside it.
 
 - **`daemon`** — the [LoRaHAM daemon](https://github.com/makrohard/LoRaHAM_Daemon) · GPL-3.0 ·
   original author **Alexander Walter** ([LoRaHAM project](https://github.com/LoRaHAM)); includes
@@ -206,11 +229,14 @@ recorded per artifact in `index.json` (`components` map) and in the `.provenance
 - **`meshtastic`** — `meshtasticd` built from
   [meshtastic/firmware](https://github.com/meshtastic/firmware) · © Meshtastic contributors ·
   GPL-3.0.
+- **`meshtastic-web`** — the client of [meshtastic/web](https://github.com/meshtastic/web) ·
+  © Meshtastic contributors · GPL-3.0.
 - **`meshcom`** — `qemu-system-xtensa` built from
   [Espressif's QEMU fork](https://github.com/espressif/qemu)
   (tag `esp-develop-9.2.2-20261109`) plus a temporary patch whose source is
   [meshcom-qemu-raspi `patches/qemu/`](https://github.com/makrohard/meshcom-qemu-raspi/tree/main/patches/qemu)
   (submitted upstream as [espressif/qemu#183](https://github.com/espressif/qemu/pull/183)) · GPL-2.0,
-  with QEMU's licence texts and a `SOURCE` note shipped in `qemu/share/doc/qemu/` of the artifact; the
+  with QEMU's licence texts and a `SOURCE` note shipped in `qemu/share/doc/qemu/` of the artifact and the complete patched source beside it as
+  `meshcom-qemu-source-<sha256>.tar.zst`; the
   [MeshCom firmware](https://github.com/icssw-org/MeshCom-Firmware) (© ICSSW, MIT); and the
   [MeshCom bridge](https://github.com/makrohard/meshcom-loraham-bridge) (MIT).

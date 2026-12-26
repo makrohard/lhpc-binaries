@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shared build-stage helpers, sourced by the per-stack builders (inside the container).
 # Requires: $PY, $LHPC, $LHPC_COMMIT, $BUILDER_COMMIT, $CONTAINER_DIGEST, $ROOT, $DIST.
+source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 
 # Read a component's (remote, pin_commit, path) straight from lhpc's manifest loader.
 # `read_src --optional <id>` prints nothing for a component this lhpc does not declare; the
@@ -36,7 +37,7 @@ daemon_lib() {  # daemon_lib <daemon binary> <pine64 pin>
 
 # Clone `remote` and check out exactly `pin`; fails unless the checkout's HEAD is the pin.
 clone_pin() {  # clone_pin <remote> <pin> <dest>
-  git clone --quiet "$1" "$3"
+  retry 3 git clone --quiet "$1" "$3"
   git -C "$3" -c advice.detachedHead=false checkout --quiet "$2"
   [ "$(git -C "$3" rev-parse HEAD)" = "$2" ] || { echo "FAIL: $3 is not at $2" >&2; exit 4; }
 }

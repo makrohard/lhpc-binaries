@@ -9,12 +9,13 @@
 # serialized across ALL stacks by the workflow's global `publish` concurrency group. Old assets are retained for
 # in-flight readers.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 
 # A dev web commit must be a commit on upstream main: an ancestor of it, as main may have moved since the
 # build. Fetchable alone is not enough: GitHub serves any object of the repo network, a fork's pull request
 # too. The branch is named in full (a tag called main would win) and a tag object is no commit.
 web_commit_on_main() {   # <git dir> <upstream url> <commit>
-  git -C "$1" fetch -q --filter=blob:none "$2" refs/heads/main \
+  retry 3 git -C "$1" fetch -q --filter=blob:none "$2" refs/heads/main \
     && [ "$(git -C "$1" cat-file -t "$3" 2>/dev/null)" = commit ] \
     && git -C "$1" merge-base --is-ancestor "$3" FETCH_HEAD 2>/dev/null
 }
@@ -51,8 +52,8 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(4 if not i
 : "${GITHUB_RUN_ID:?the publishing run id}" "${GITHUB_RUN_ATTEMPT:?the publishing run attempt}"
 echo "==> Independently re-derive built_from + components from lhpc@${EXPECTED_LHPC_COMMIT} (trusted)"
 LHPC_SRC="$(mktemp -d)"
-git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git "$LHPC_SRC/lhpc"
-git -C "$LHPC_SRC/lhpc" fetch --quiet origin "$EXPECTED_LHPC_COMMIT"
+retry 3 git clone --quiet --no-checkout https://github.com/makrohard/loraham-pi-control.git "$LHPC_SRC/lhpc"
+retry 3 git -C "$LHPC_SRC/lhpc" fetch --quiet origin "$EXPECTED_LHPC_COMMIT"
 git -C "$LHPC_SRC/lhpc" -c advice.detachedHead=false checkout --quiet "$EXPECTED_LHPC_COMMIT"
 # The venv runs next to the write token: only LHPC's hash-locked packages, nothing else from PyPI.
 [ -f "$LHPC_SRC/lhpc/requirements.txt" ] \
@@ -87,7 +88,7 @@ print(d["components"]["meshtastic-web"], d["channel"], d["web_version"])' "$FRAG
   [ "$WEB_CHANNEL_F" = "${EXPECTED_CHANNEL:?}" ] || { echo "FAIL: fragment channel $WEB_CHANNEL_F != dispatched $EXPECTED_CHANNEL" >&2; exit 4; }
   WEB_UP=https://github.com/meshtastic/web
   if [ "$WEB_CHANNEL_F" = stable ]; then
-    TAGGED="$(git ls-remote "$WEB_UP" "refs/tags/$WEB_VERSION*" | BUILDERS_DIR="${BUILDERS_DIR:-builders}" python3 -c '
+    TAGGED="$(retry 3 git ls-remote "$WEB_UP" "refs/tags/$WEB_VERSION*" | BUILDERS_DIR="${BUILDERS_DIR:-builders}" python3 -c '
 import os, sys
 sys.path.insert(0, os.environ["BUILDERS_DIR"])
 from lib_web import peeled_commit
@@ -277,7 +278,7 @@ if [ "$STACK" = meshcom ]; then
   tar --zstd -xOf "$OUT/$FNAME" --wildcards './build/tool-cache/qemu-xtensa/*/qemu/share/doc/qemu/SOURCE' \
     | grep -qF "$QSRC" || { echo "FAIL: the artifact's QEMU SOURCE note does not name $QSRC" >&2; exit 4; }
   put "${srcs[0]}"
-  QV="$(mktemp -d)"; gh release download "$PKG_REL" --pattern "$QSRC" --dir "$QV"
+  QV="$(mktemp -d)"; retry 3 gh release download "$PKG_REL" --pattern "$QSRC" --dir "$QV" --clobber
   echo "$QSHA  $QV/$QSRC" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded source digest mismatch" >&2; exit 4; }
   echo "source companion verified"
 fi
@@ -288,7 +289,7 @@ gh release upload "$PKG_REL" "$OUT/$PROV_NAME" --clobber
 
 echo "==> Verify the uploaded asset digest (download-back, hash)"
 VDIR="$(mktemp -d)"
-gh release download "$PKG_REL" --pattern "$FNAME" --dir "$VDIR"
+retry 3 gh release download "$PKG_REL" --pattern "$FNAME" --dir "$VDIR" --clobber
 echo "$SHA  $VDIR/$FNAME" | sha256sum -c - >/dev/null || { echo "FAIL: uploaded asset digest mismatch" >&2; exit 4; }
 echo "uploaded asset verified"
 

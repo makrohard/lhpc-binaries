@@ -18,6 +18,7 @@ from pathlib import Path
 
 # The releases that hold packages. The index and the waiting files are in the rolling release, `binaries`.
 PACKAGE_RELEASES = ("binaries", "binaries-2")
+READ_WAITS = (5, 10)      # seconds before the second and third try of a read; an upload has one try
 
 
 def package_url(repo: str, tag: str, filename: str) -> str:
@@ -30,16 +31,20 @@ class Release:
     def __init__(self, repo: str, tag: str):
         self.repo, self.tag = repo, tag
 
-    def _gh(self, *args: str, binary: bool = False):
-        r = subprocess.run(["gh", *args], capture_output=True, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
-        return r.stdout if binary else r.stdout.decode()
+    def _gh(self, *args: str, waits: tuple = ()) -> bytes:
+        for wait in (*waits, None):
+            r = subprocess.run(["gh", *args], capture_output=True, check=False)
+            if r.returncode == 0:
+                return r.stdout
+            if wait is None:
+                raise RuntimeError(f"gh {' '.join(args)} failed: {r.stderr.decode()[:400]}")
+            time.sleep(wait)
 
     def _ids(self, tag: str = "") -> dict:
         """{name: asset id} of every complete file in the release (or in the release `tag`): an upload that broke off
         leaves its name behind, in the state "starter"."""
-        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{tag or self.tag}"))
+        meta = json.loads(self._gh("api", f"repos/{self.repo}/releases/tags/{tag or self.tag}",
+                                   waits=READ_WAITS))
         return {a["name"]: a["id"] for a in meta["assets"] if a.get("state") != "starter"}
 
     def asset_names(self) -> list:
@@ -50,7 +55,7 @@ class Release:
         if name not in ids:
             raise FileNotFoundError(name)
         return self._gh("api", "-H", "Accept: application/octet-stream",
-                        f"repos/{self.repo}/releases/assets/{ids[name]}", binary=True)
+                        f"repos/{self.repo}/releases/assets/{ids[name]}", waits=READ_WAITS)
 
     def read_package(self, entry: dict) -> bytes:
         """The package of an index entry, from the release its `url` names. FileNotFoundError when that is none of
