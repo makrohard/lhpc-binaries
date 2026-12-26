@@ -199,9 +199,9 @@ else:
 
 def _merge_step(tmp_path, live, frag_extra=None, run=("4242", "3"), stack="meshcom", index="index-v3.json",
                 waiting=None):
-    """publish.sh's own last part (all after the asset upload), run against a fake `gh` that serves
-    `live` as `index` (None: there is none) and copies an upload to `released/`, where the run's file `waiting` is already. The script before
-    it clones the controller, so only this part is run offline; its text is read from publish.sh itself."""
+    """publish.sh's own last part (all after the asset upload), run against a fake `gh` that serves `live` as `index`
+    (None: there is none) and copies an upload to `released/`, where the run's file `waiting` is already. The script
+    before it clones the controller, so only this part is run offline; its text is read from publish.sh itself."""
     import subprocess
     text = open(PUBLISH_SH).read()
     head = 'echo "uploaded asset verified"\n'
@@ -293,6 +293,7 @@ def test_a_publish_for_an_older_controller_still_switches_index_json(tmp_path):
     assert out.returncode == 0, out.stderr
     released = _released(tmp_path)
     assert sorted(released) == ["index.json", "index.prev.json"]
+    assert released["index.prev.json"] == {"schema": 2, "stacks": {}}     # what a rollback restores from
     assert released["index.json"]["stacks"]["meshcom"]["sha256"] == f"{7:064x}"
 
 
