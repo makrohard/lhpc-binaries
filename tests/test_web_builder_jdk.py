@@ -32,7 +32,7 @@ def test_the_jdk_is_pinned_by_an_exact_release_and_sha256():
 
 def test_the_dev_build_checks_the_jdk_before_the_upstream_recipe():
     dev, _ = _channel_blocks(BUILDER.read_text())
-    check = re.search(r'^\s*echo "\$JDK_SHA256  \$WORK/jdk\.tar\.gz" \| sha256sum -c - .*exit 4; }$', dev, re.M)
+    check = re.search(r'^\s*echo "\$JDK_SHA256  \$WORK/jdk\.tar\.gz" \| sha256sum -c - >/dev/null \|\| \{ .*exit 4; }$', dev, re.M)
     assert check, "the dev build does not verify the JDK tarball's sha256 (exit 4)"
     home = re.search(r"^\s*export JAVA_HOME=/opt/jdk ", dev, re.M)
     assert home, "the dev build does not set JAVA_HOME=/opt/jdk"
@@ -53,9 +53,11 @@ def test_the_builder_stops_on_a_wrong_layer_and_on_a_client_with_missing_files()
     dev, stable = _channel_blocks(text)
     assert not re.search(r"pnpm run package|build\.tar", dev), "the dev build takes upstream's build.tar again"
     order = [r'^  \[\[ "\$LAYER" =~ \^\[0-9a-f\]\{64\}\$ \]\] \|\| \{ .*exit 4; }$', r'^  registry "blobs/sha256:\$LAYER" ',
-             r'^  echo "\$LAYER  \$WORK/layer\.tar\.gz" \| sha256sum -c - .*exit 4; }$', r'^  mkdir "\$WORK/layer" && tar -xzf ',
+             r'^  echo "\$LAYER  \$WORK/layer\.tar\.gz" \| sha256sum -c - >/dev/null \|\| \{ .*exit 4; }$', r'^  mkdir "\$WORK/layer" && tar -xzf ',
              r'^  rm -rf "\$CLIENT/output" "\$CLIENT/build\.tar"']
     at = [re.search(step, stable, re.M) for step in order]
     assert all(at) and [m.start() for m in at] == sorted(m.start() for m in at), at
-    stop = re.search(r'^\[ -z "\$MISSING" \] \|\| \{ .*exit 5; }$', text, re.M)
+    # The scan's list goes into the stop right behind it; `set -e` ends the build when the scan itself fails.
+    stop = re.search(r'''^print\(\*missing_files\(sys\.argv\[1\]\)\)' "\$SERVED"\)"\n\[ -z "\$MISSING" \] \|\| \{ .*exit 5; }$''', text, re.M)
+    assert re.search(r"^set -euo pipefail$", text, re.M) and re.search(r"^MISSING=", text, re.M)
     assert stop and stop.start() < text.index("tar --zstd "), "a client with missing files is packed"
