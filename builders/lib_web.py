@@ -46,15 +46,15 @@ def client_layer(image, config):
 def missing_files(served):
     """The .wasm and .woff2 files that the scripts and styles of the client in `served` name and that are not there, sorted.
     A browser asks for them only when it needs them, so the page opens without them. Upstream's build writes each as a whole
-    address (`/fonts/A.woff2`). A client without one such address is written in another way, and nothing was checked: ValueError."""
+    address (`/fonts/A.woff2`). A client without one of each kind is written in another way, and not all was checked: ValueError."""
     named = set()
     for folder, _, files in os.walk(served):
         for name in files:
             if name.endswith((".js", ".css")):
                 with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
                     named.update(re.findall(r"""["'`(](/[^"'`()\s]{1,200}\.(?:wasm|woff2))\b""", f.read()))
-    if not named:
-        raise ValueError("the client names no .wasm or .woff2 file by its whole address: this check does not see them any more")
+    if {n.rpartition(".")[2] for n in named} != {"wasm", "woff2"}:
+        raise ValueError("the client names no .wasm or no .woff2 file by its whole address: this check does not see them any more")
     return sorted(n for n in named if not os.path.isfile(os.path.join(served, n[1:])))
 
 

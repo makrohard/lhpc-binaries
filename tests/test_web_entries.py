@@ -151,10 +151,12 @@ def test_a_client_that_names_files_it_does_not_have_is_found(tmp_path):
     assert missing_files(tmp_path) == []
 
 
-@pytest.mark.parametrize("script", ["", 'new URL("./sqlite3.wasm",import.meta.url)', "src:url( /fonts/A.woff2 )"])
+@pytest.mark.parametrize("script", ["", 'new URL("./sqlite3.wasm",import.meta.url) src:url(/fonts/A.woff2)',
+                                    'new URL("/sqlite3.wasm",import.meta.url) src:url( /fonts/A.woff2 )'],
+                         ids=["none", "the .wasm in another way", "the .woff2 in another way"])
 def test_a_client_that_names_its_files_in_another_way_is_not_taken_for_a_complete_one(tmp_path, script):
     (tmp_path / "a.js").write_text(script)
-    with pytest.raises(ValueError, match="names no .wasm or .woff2 file"):
+    with pytest.raises(ValueError, match="names no .wasm or no .woff2 file"):
         missing_files(tmp_path)
 
 
