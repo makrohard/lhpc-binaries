@@ -8,6 +8,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "builders"))
 
@@ -147,6 +149,13 @@ def test_a_client_that_names_files_it_does_not_have_is_found(tmp_path):
     (tmp_path / "sqlite3-x.wasm").write_bytes(b"")
     (tmp_path / "fonts" / "A.woff2").write_bytes(b"")
     assert missing_files(tmp_path) == []
+
+
+@pytest.mark.parametrize("script", ["", 'new URL("./sqlite3.wasm",import.meta.url)', "src:url( /fonts/A.woff2 )"])
+def test_a_client_that_names_its_files_in_another_way_is_not_taken_for_a_complete_one(tmp_path, script):
+    (tmp_path / "a.js").write_text(script)
+    with pytest.raises(ValueError, match="names no .wasm or .woff2 file"):
+        missing_files(tmp_path)
 
 
 def test_main_bundle_is_the_module_script_index_html_loads():

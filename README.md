@@ -109,8 +109,9 @@ The Meshtastic browser client as its own artifact, for the controller's `stable`
   client, checked against its sha256); `web_version` is its tag. The release's `build.tar` is not used: it lacks files.
 - a `dev` run with `source_commit` (40 hex, an upstream commit) builds and smoke-tests that commit instead of
   `main` HEAD: a diagnostic (to bisect a red dev smoke) that is never published.
-The artifact holds only `build/tools/meshtastic-web/web/`, the client as meshtasticd serves it. A client that names a
-.wasm or .woff2 file that it does not have fails the build. Its entry
+The artifact holds only `build/tools/meshtastic-web/web/`, the client as meshtasticd serves it. A client fails the
+build when it names a .wasm or .woff2 file that it does not have; the names are read as upstream's build writes them, as a
+whole address (`/fonts/x.woff2`), and a client without one such name fails too. Its entry
 carries `channel`, `web_version` and `components = {meshtastic-web: <client commit>, meshtastic: <meshtasticd
 commit>}`: the client was smoke-tested against that meshtasticd, the `lhpc_ref` manifest's pin, taken from its own
 index-v3 meshtastic entry (publish that first). The smoke (runtime-test job, a clean Trixie container) runs that
