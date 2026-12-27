@@ -1,7 +1,7 @@
-"""`meshtastic-web.sh` pins a JDK 21 for the dev build only: upstream's sdk-kmp Gradle build needs it,
-while stable republishes the client of upstream's container and needs no toolchain. The pin is checked like the
-Node pin (exact release + sha256, exit 4 on a mismatch) before the upstream recipe runs. The checks
-read the script text: a real build needs the network."""
+"""The steps of `meshtastic-web.sh`. It pins a JDK 21 for the dev build only: upstream's sdk-kmp Gradle
+build needs it, while stable republishes the client of upstream's container and needs no toolchain. The
+pin is checked like the Node pin (exact release + sha256, exit 4 on a mismatch) before the upstream recipe
+runs. The checks read the script text: a real build needs the network."""
 from __future__ import annotations
 
 import re
@@ -45,3 +45,17 @@ def test_the_stable_build_uses_no_java():
     _, stable = _channel_blocks(BUILDER.read_text())
     assert re.search(r'^\s*registry "blobs/sha256:\$LAYER" ', stable, re.M), "the stable build does not download the client's layer"
     assert not re.search(r"jdk|java", stable, re.I)
+
+
+def test_the_builder_stops_on_a_wrong_layer_and_on_a_client_with_missing_files():
+    """Read in the script's text, as above: each stop stands before the step that would use what it refuses."""
+    text = BUILDER.read_text()
+    dev, stable = _channel_blocks(text)
+    assert not re.search(r"pnpm run package|build\.tar", dev), "the dev build takes upstream's build.tar again"
+    order = [r'^  \[\[ "\$LAYER" =~ \^\[0-9a-f\]\{64\}\$ \]\] \|\| \{ .*exit 4; }$', r'^  registry "blobs/sha256:\$LAYER" ',
+             r'^  echo "\$LAYER  \$WORK/layer\.tar\.gz" \| sha256sum -c - .*exit 4; }$', r'^  mkdir "\$WORK/layer" && tar -xzf ',
+             r'^  rm -rf "\$CLIENT/output" "\$CLIENT/build\.tar"']
+    at = [re.search(step, stable, re.M) for step in order]
+    assert all(at) and [m.start() for m in at] == sorted(m.start() for m in at), at
+    stop = re.search(r'^\[ -z "\$MISSING" \] \|\| \{ .*exit 5; }$', text, re.M)
+    assert stop and stop.start() < text.index("tar --zstd "), "a client with missing files is packed"

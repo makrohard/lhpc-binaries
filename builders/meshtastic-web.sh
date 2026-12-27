@@ -2,8 +2,8 @@
 # The Meshtastic web client for one channel (no ref input): dev = upstream `main` HEAD, built by
 # upstream's own pnpm recipe under pinned Node + JDK 21; stable = the newest release, from the container
 # that upstream publishes with it. Neither takes the `build.tar` that upstream packs: it lacks files that
-# the client asks for (.wasm, .woff2). A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published. The artifact holds only
-# the client as meshtasticd serves it, under build/tools/meshtastic-web/web/.
+# the client asks for (.wasm, .woff2). A 40-hex dev SOURCE_COMMIT is a diagnostic build, never published.
+# The artifact holds only the client as meshtasticd serves it, under build/tools/meshtastic-web/web/.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
 
@@ -89,7 +89,9 @@ print(peeled_commit(sys.stdin.read(), sys.argv[1]) or "")' "$WEB_VERSION")"
 import lib_web
 print(getattr(lib_web, sys.argv[1])(*(json.load(open(f)) for f in sys.argv[2:])) or "")' "$@"
   }
-  registry "manifests/$WEB_VERSION" "$WORK/index.json"
+  # Upstream puts the container up some minutes after the release's files.
+  registry "manifests/$WEB_VERSION" "$WORK/index.json" ||
+    { echo "FAIL: upstream's registry gave no container of $WEB_VERSION" >&2; exit 4; }
   registry "manifests/$(pick arm64_image "$WORK/index.json")" "$WORK/image.json"
   registry "blobs/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["config"]["digest"])' "$WORK/image.json")" "$WORK/config.json"
   LAYER="$(pick client_layer "$WORK/image.json" "$WORK/config.json")"
