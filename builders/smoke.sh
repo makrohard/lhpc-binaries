@@ -96,7 +96,8 @@ smoke_meshcom() {
     mkdir -p .run
     scripts/run.sh --qemu "$qemu_bin" --env qemu-headless-extradio-gpsd >.run/smoke-run.log 2>&1 &
     RUNPID=$!
-    MARK='CLIENT STARTED|Console started on port 2323'
+    source "$(dirname "${BASH_SOURCE[0]}")/meshcom-boot.sh"
+    MARK="$MESHCOM_BOOT_RE"
     booted=0
     for _ in $(seq 1 150); do
       UART="$(readlink -f .run/uart-latest.log 2>/dev/null || true)"
