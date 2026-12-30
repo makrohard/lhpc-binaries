@@ -162,7 +162,7 @@ loraham-pi-control commit SHA** as `lhpc_ref` (the immutable recipe a publishing
 from), for a native stack optionally set `source_commit`, and Run (the web client:
 [meshtastic-web](#meshtastic-web-index-v3json-only)). No controller change, no manifest edit, no keys. A build for
 `index-v3.json` then waits: the test lab and publish-waiting make it public (see Waiting builds). A meshtastic-web
-client is public at once.
+client is public at once, and so is a build from an LHPC before 0.12.11: its manifest names `index.json`.
 
 `lhpc_ref` is **required** and, for a build that publishes, must be a full commit SHA — the recipe
 is pinned into the artifact's provenance. A branch/tag is accepted **only** with `smoke_test=false`,
