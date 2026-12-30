@@ -7,6 +7,7 @@
 #
 # Exit codes: 7 = boot/exec failure, 8 = web server or GUI unreachable. Prints "SMOKE: PASS ..." on success.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/meshcom-boot.sh"
 
 STACK="${1:?stack}"
 ROOT="${2:?runtime root}"
@@ -96,12 +97,10 @@ smoke_meshcom() {
     mkdir -p .run
     scripts/run.sh --qemu "$qemu_bin" --env qemu-headless-extradio-gpsd >.run/smoke-run.log 2>&1 &
     RUNPID=$!
-    source "$(dirname "${BASH_SOURCE[0]}")/meshcom-boot.sh"
-    MARK="$MESHCOM_BOOT_RE"
     booted=0
     for _ in $(seq 1 150); do
       UART="$(readlink -f .run/uart-latest.log 2>/dev/null || true)"
-      if [ -n "$UART" ] && [ -f "$UART" ] && grep -qE "$MARK" "$UART"; then booted=1; break; fi
+      if [ -n "$UART" ] && [ -f "$UART" ] && grep -qE "$MESHCOM_BOOT_RE" "$UART"; then booted=1; break; fi
       if ! kill -0 "$RUNPID" 2>/dev/null; then echo "run.sh exited early"; break; fi
       sleep 4
     done
