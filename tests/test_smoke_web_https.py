@@ -1,9 +1,9 @@
 """The smoke's decisions, without a browser. It sets the client's HTTPS switch as a user does: one
 flip makes the choice the user's (upstream's later local-address default no longer applies); a
 second flip only if the first left HTTP; a switch the client disabled is never clicked. It opens
-the connection dialog from either client's entry button, and it judges "connected" on the visible
-text or the accessible names. The browser itself runs only in the lab smoke; these drive the
-decisions with a fake switch and page texts."""
+the connection dialog from either client's entry button, and it judges "connected" on the label of
+the page's device button. The browser itself runs only in the lab smoke; these drive the decisions
+with a fake switch and accessible names as Playwright writes them."""
 import importlib.util
 import sys
 from pathlib import Path
@@ -77,16 +77,21 @@ def test_other_buttons_are_not_the_entry(label):
 NAME = "Meshtastic 1a2b"
 
 
-@pytest.mark.parametrize("text, aria, shown", [
-    (f"{NAME}\nConnected", "", True),                                  # a release client: visible text
-    ("Messages", f'- button "Device {NAME}, Connected"', True),         # upstream main: an icon's label only
-    (f"{NAME}\nDisconnected", f'- button "Device {NAME}, Disconnected"', False),
-    (f"{NAME}\nConnecting", f'- button "Device {NAME}, Connecting"', False),
-    ("Connected", '- button "Device Other node, Connected"', False),    # someone else's name
-    (NAME, '- status "Connected"', False),                              # name and status in different parts
+@pytest.mark.parametrize("aria, shown", [
+    (f'- banner:\n  - button "Device {NAME}, Connected":\n    - img', True),
+    (f'- button "Device {NAME}, Not connected"', False),                # loaded, never connected
+    (f'- button "Device {NAME}, Not Connected"', False),
+    (f'- button "Device {NAME}, Connecting…"', False),
+    (f'- button "Device {NAME}, Connection error"', False),
+    (f'- button "Device {NAME}, Syncing with device…"', False),
+    (f'- button "Device {NAME}, Connected once"', False),               # the label has to end there
+    ('- button "Device Other node, Connected"', False),
+    (f'- button "Forget Device {NAME}, Connected"', False),             # another button's label
+    (f'- heading "{NAME}"\n- status "Connected"', False),               # name and word apart
+    (f'- text: Device {NAME}, Connected', False),                       # a text, no label
 ])
-def test_connected_needs_the_long_name_and_connected_in_the_same_part(text, aria, shown):
-    assert sw.shows_connected(NAME, text, aria) is shown
+def test_connected_is_the_device_buttons_whole_label(aria, shown):
+    assert sw.shows_connected(NAME, aria) is shown
 
 
 class FakePlaywright:

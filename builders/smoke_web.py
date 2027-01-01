@@ -5,9 +5,9 @@
 Headless Chromium opens the client meshtasticd serves, adds an HTTP(S) connection to that daemon
 through the client's own dialog (the steps upstream's e2e suite uses, e2e/pages/ConnectionPage.ts:
 the first-run wizard marked as skipped, then "Add Connection" on a release client or "Connect a
-radio" -> "Add connection" on upstream main), and must then render the node's long name together
-with "Connected", as visible text or as an accessible name (upstream main shows the device status
-as the label of an icon button). The long name is not known to the client in advance:
+radio" -> "Add connection" on upstream main), and must then say that the node is connected: the
+page's device button has the accessible name "Device <long name>, Connected", and in any other state
+it ends in that state's own words. The long name is not known to the client in advance:
 it is read from the daemon's own log ("[NodeInfo] Send owner !<num>/<long>/<short>"), so it can
 only appear on the page if the want-config / node-info exchange really happened.
 
@@ -36,10 +36,10 @@ def long_name(log_text):
     return m.group(1) if m else None
 
 
-def shows_connected(name, text, aria):
-    """True when the page shows the long name together with "Connected", either in its visible
-    text or in its accessible names (the aria snapshot), each judged on its own."""
-    return any(name in part and "Connected" in part for part in (text, aria))
+def shows_connected(name, aria):
+    """True when the page's accessible names (the aria snapshot) hold the device button's whole
+    label for a connected node. Name and word apart do not count, nor does "Not connected"."""
+    return f'"Device {name}, Connected"' in aria
 
 
 def _read(path):
@@ -132,11 +132,9 @@ def run(url, host, log_path, timeout):
             name = None
             while time.monotonic() < deadline:
                 name = name or long_name(_read(log_path))
-                body = page.locator("body")
-                text, aria = body.inner_text(timeout=left_ms()), body.aria_snapshot(timeout=left_ms())
-                if name and shows_connected(name, text, aria):
-                    seen = "visible text" if shows_connected(name, text, "") else "accessible names"
-                    print(f"SMOKE: {name!r} shown as connected in the page's {seen}", flush=True)
+                aria = page.locator("body").aria_snapshot(timeout=left_ms())
+                if name and shows_connected(name, aria):
+                    print(f"SMOKE: the page's device button shows {name!r} as connected", flush=True)
                     return ""
                 page.wait_for_timeout(500)
             if not name:
