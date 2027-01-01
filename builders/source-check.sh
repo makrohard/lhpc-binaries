@@ -20,7 +20,7 @@ FLASH="$(find "$W/art" -name flash.bin | head -1)"; cp "$FLASH" "$W/flash.bin"
 timeout 240 "$Q" -L "$SRC/pc-bios" -nographic -machine esp32 -m 4M -drive "file=$W/flash.bin,if=mtd,format=raw" \
   -nic user,model=open_eth -global driver=timer.esp32.timg,property=wdt_disable,value=true \
   -serial "file:$W/uart.log" -monitor none & QP=$!
-ok=0; for _ in $(seq 1 110); do grep -qE "$MESHCOM_BOOT_RE" "$W/uart.log" 2>/dev/null && { ok=1; break; }; sleep 2; done
+ok=0; for _ in $(seq 1 110); do meshcom_booted "$W/uart.log" 2>/dev/null && { ok=1; break; }; sleep 2; done
 kill "$QP" 2>/dev/null || true; wait "$QP" 2>/dev/null || true
 [ "$ok" = 1 ] || { tail -30 "$W/uart.log" >&2; echo "FAIL: the rebuilt QEMU did not boot the artifact's firmware" >&2; exit 7; }
 echo "SOURCE-CHECK: PASS (offline rebuild from the companion; the rebuilt QEMU boots the artifact's firmware)"
