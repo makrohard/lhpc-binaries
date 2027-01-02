@@ -39,9 +39,10 @@ def test_an_unknown_target_is_refused(tmp_path):
     ("trixie=debian@sha256:{d}\nresolute=ubuntu@sha256:{u}\n", "ubuntu@sha256:{u}"),
     ("trixie=debian@sha256:{d}\n", ""),                                                # no line for it
     ("resolute=ubuntu@sha256:{u}\nresolute=ubuntu@sha256:{d}\n", ""),                  # two
+    ("resolute=ubuntu@sha256:{u}\nresolute=\n", ""),                                   # the second one empty
     ("resolute=ubuntu:26.04\n", ""), ("resolute=ubuntu@sha256:{u}0\n", ""),            # not pinned by digest
     ("#resolute=ubuntu@sha256:{u}\n", ""),
-], ids=["pinned", "missing", "twice", "a-tag", "too-long", "commented"])
+], ids=["pinned", "missing", "twice", "twice-once-empty", "a-tag", "too-long", "commented"])
 def test_a_target_has_exactly_one_digest_pinned_container(tmp_path, pins, image):
     digests = {"d": "d" * 64, "u": "e" * 64}
     (tmp_path / "containers.env").write_text("# a comment\n" + pins.format(**digests))

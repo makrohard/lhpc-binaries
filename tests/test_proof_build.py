@@ -72,24 +72,41 @@ def _step(name):
             re.sub(r"\$\{\{.*?\}\}", "x", textwrap.dedent(body)))
 
 
+def _run(tmp_path, step, **env):
+    """Run one step's own script, with a `docker` and a publish.sh that only say what they were given: (the result, that)."""
+    shutil.copytree(ROOT / "builders", tmp_path / "builders")
+    (tmp_path / "builders" / "containers.env").write_text("".join(f"{k}={v}\n" for k, v in PINS.items()))
+    (tmp_path / "builders" / "publish.sh").write_text('echo "publish $EXPECTED_CONTAINER_DIGEST" >> "$LOG"\n')
+    (tmp_path / "docker").write_text('#!/bin/sh\necho "$@" >> "$LOG"\n')
+    (tmp_path / "docker").chmod(0o755)
+    log = tmp_path / "log"
+    log.touch()
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(log), "RUNNER_TEMP": str(tmp_path), **env}
+    r = subprocess.run(["bash", "-c", step], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    return r, log.read_text()
+
+
+PINS = {"trixie": "debian@sha256:" + "1" * 64, "resolute": "ubuntu@sha256:" + "2" * 64}
+
+
 @pytest.mark.parametrize("target, os_", [("aarch64-trixie", "trixie"), ("amd64-trixie", "trixie"),
                                          ("amd64-resolute", "resolute")])
 @pytest.mark.parametrize("step", ["Build in the target's container", "Clean-runtime test",
                                   "Offline rebuild from the source companion", "Validate + publish"])
 def test_every_job_takes_its_targets_container_from_containers_env(tmp_path, step, target, os_):
-    """Each step's own script runs, with a `docker` and a publish.sh that only say what they were given."""
-    shutil.copytree(ROOT / "builders", tmp_path / "builders")
-    pins = {"trixie": "debian@sha256:" + "1" * 64, "resolute": "ubuntu@sha256:" + "2" * 64}
-    (tmp_path / "builders" / "containers.env").write_text("".join(f"{k}={v}\n" for k, v in pins.items()))
-    (tmp_path / "builders" / "publish.sh").write_text('echo "publish $EXPECTED_CONTAINER_DIGEST" >> "$LOG"\n')
-    (tmp_path / "docker").write_text('#!/bin/sh\necho "$@" >> "$LOG"\n')
-    (tmp_path / "docker").chmod(0o755)
     told, script = _step(step)
-    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "RUNNER_TEMP": str(tmp_path),
-           **dict.fromkeys(told, target)}
-    r = subprocess.run(["bash", "-c", script], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60)
-    said = (tmp_path / "log").read_text()
-    assert r.returncode == 0 and set(re.findall(r"\w+@sha256:\d+", said)) == {pins[os_]}, r.stderr + said
+    r, said = _run(tmp_path, script, PROOF="false", **dict.fromkeys(told, target))
+    assert r.returncode == 0 and set(re.findall(r"\w+@sha256:\d+", said)) == {PINS[os_]}, r.stderr + said
+
+
+@pytest.mark.parametrize("proof, smoke, stack, runs", [
+    ("true", "true", "daemon", True), ("true", "false", "daemon", False), ("true", "true", "plumbing-check", False),
+    ("false", "false", "daemon", True), ("false", "true", "plumbing-check", True),
+], ids=["proof", "without-smoke", "without-a-stack", "no-proof-without-smoke", "no-proof-without-a-stack"])
+def test_a_proof_without_its_tests_is_refused_before_anything_runs(tmp_path, proof, smoke, stack, runs):
+    r, said = _run(tmp_path, _step("Build in the target's container")[1], PROOF=proof, SMOKE_TEST=smoke, STACK=stack)
+    assert (r.returncode, bool(said)) == ((0, True) if runs else (2, False)), r.stderr
+    assert ("proves nothing" in r.stderr) != runs
 
 
 def test_containers_env_pins_a_container_for_every_target_and_build_yml_pins_none():

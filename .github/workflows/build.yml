@@ -93,6 +93,10 @@ jobs:
           PROOF: ${{ github.event.inputs.proof }}
         run: |
           set -euo pipefail
+          if [ "$PROOF" = true ] && { [ "$SMOKE_TEST" != true ] || [ "$STACK" = plumbing-check ]; }; then
+            echo "FAIL: proof=true proves nothing without the smoke tests (smoke_test=true) of a real stack" >&2
+            exit 2
+          fi
           mkdir -p "$RUNNER_TEMP/out"
           source builders/retry.sh
           CONTAINER_IMAGE="$(source builders/target.sh; target_container)"
