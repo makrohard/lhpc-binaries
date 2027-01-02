@@ -62,8 +62,10 @@ on:
 
 permissions: {}
 
+# One build of a stack and target at a time. A proof waits only for those of its own branch: nobody stops one that
+# hangs, and a release's build must not wait for it.
 concurrency:
-  group: build-${{ github.event.inputs.stack }}-${{ github.event.inputs.target || 'aarch64-trixie' }}
+  group: ${{ github.event.inputs.proof == 'true' && github.ref_name || 'build' }}-${{ github.event.inputs.stack }}-${{ github.event.inputs.target || 'aarch64-trixie' }}
   cancel-in-progress: false
 
 jobs:

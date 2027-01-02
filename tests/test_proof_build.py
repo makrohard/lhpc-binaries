@@ -17,18 +17,37 @@ STACKS = ("daemon", "meshtastic", "meshcom", "meshtastic-web")
 
 # ---- lock 1: the publish job does not run ----
 
+def _value(expression, branch="main", **inputs):
+    """An expression of the workflow, evaluated: its operators are the same in Python but for their names."""
+    for github, python in (("&&", " and "), ("||", " or "), ("!(", "not ("), ("github.event.inputs.", "inputs."),
+                           ("github.ref_name", "branch")):
+        expression = expression.replace(github, python)
+    given = {"source_commit": "", "smoke_test": "true", "proof": "false", "target": "aarch64-trixie", **inputs}
+    return eval(" ".join(expression.split()), {"inputs": type("Inputs", (), given), "branch": branch})   # noqa: S307
+
+
 def _publishes(**inputs):
-    """The publish job's `if:`, evaluated: its operators are the same in Python but for their names."""
-    cond = re.search(r"^  publish:\n.*?^    if: >-\n(.*?)^    \S", BUILD_YML, re.S | re.M).group(1)
-    for github, python in (("&&", " and "), ("!(", "not ("), ("github.event.inputs.", "inputs.")):
-        cond = cond.replace(github, python)
-    given = {"source_commit": "", "smoke_test": "true", "proof": "false", **inputs}
-    return eval(" ".join(cond.split()), {"inputs": type("Inputs", (), given)})      # noqa: S307
+    return _value(re.search(r"^  publish:\n.*?^    if: >-\n(.*?)^    \S", BUILD_YML, re.S | re.M).group(1), **inputs)
 
 
 @pytest.mark.parametrize("stack", STACKS)
 def test_a_proof_never_reaches_the_publish_job(stack):
     assert _publishes(stack=stack) and not _publishes(stack=stack, proof="true")
+
+
+# ---- its queue ----
+
+def _queue(**inputs):
+    group = re.search(r"^concurrency:\n  group: (.*)\n", BUILD_YML, re.M).group(1)
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: _value(m.group(1), **inputs), group)
+
+
+def test_a_proof_waits_only_for_builds_of_its_own_branch():
+    """Nobody stops a proof that hangs: a release's build and the proof of another tool do not wait for it."""
+    release = _queue(stack="meshtastic-web")
+    assert release == _queue(stack="meshtastic-web", branch="v1") == "build-meshtastic-web-aarch64-trixie"
+    proofs = [_queue(stack="meshtastic-web", branch=b, proof="true") for b in ("bot/tool-node", "bot/tool-jdk")]
+    assert len({release, *proofs}) == 3
 
 
 # ---- lock 2: the mark in the fragment, whatever the workflow does ----
