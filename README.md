@@ -34,7 +34,8 @@ directory`).
 ## What's here
 - `.github/workflows/build.yml` — one-click builder (**Actions → build-binary → Run workflow**).
 - `.github/workflows/publish-waiting.yml` — makes builds public that the test lab has passed (Waiting builds, below).
-- `builders/` — the per-stack build recipes (run inside the target's digest-pinned container).
+- `builders/` — the per-stack build recipes (run inside the target's container, which
+  [containers.env](builders/containers.env) pins by digest).
 - Binaries themselves are **GitHub Release assets** (not in the git tree), listed in `index.json`
   (the Pi's entry per stack, for controllers that still read it) and `index-v3.json` (every target's entries, newest first).
 
@@ -48,7 +49,9 @@ Four jobs: 2 and 3 run after 1, 4 only when all three are green:
    lhpc (pure Python) at an EXACTLY resolved ref (no fallback — a typo fails the build) and
    drives lhpc's own build recipe at the chosen `source_commit`. A mandatory smoke test gates
    the artifact (`smoke_test=false` produces a build-only diagnostic that can never be
-   published). Result leaves as a workflow artifact (links and special files are dropped first).
+   published; `proof=true` runs jobs 1 to 3 whole, smoke tests too, and never publishes: for a new
+   build tool or container, on a branch). Result leaves as a workflow artifact (links and special
+   files are dropped first).
 2. **runtime-test** — a FRESH container of the target (no Raspberry Pi archive on a PC) withOUT any
    build toolchain installs the declared `runtime_deps` and the test harness's own tools (a library
    that only the harness brought in fails the test), extracts the tarball into a clean root,

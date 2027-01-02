@@ -40,7 +40,7 @@ def test_no_dispatch_input_is_pasted_into_a_run_script():
 
 STEPS = {   # step name start -> {container variable: dispatch input}
     "Build in the target's container": {"STACK": "stack", "SOURCE_COMMIT": "source_commit", "LHPC_REF": "lhpc_ref",
-                                        "SMOKE_TEST": "smoke_test", "WEB_CHANNEL": "channel", "TARGET": "target"},
+                                        "SMOKE_TEST": "smoke_test", "WEB_CHANNEL": "channel", "TARGET": "target", "PROOF": "proof"},
     "Clean-runtime test": {"STACK": "stack", "SMOKE_TEST": "smoke_test", "TARGET": "target"},
 }
 

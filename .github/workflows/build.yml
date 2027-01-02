@@ -16,7 +16,7 @@
 #   * Dispatch inputs reach scripts only as environment variables (step `env:`), never pasted
 #     into a `run:` script.
 #
-# All actions are pinned to full commit SHAs; the container is pinned by digest.
+# All actions are pinned to full commit SHAs; the container is pinned by digest (builders/containers.env).
 
 name: build-binary
 run-name: "${{ inputs.stack }} @ ${{ inputs.lhpc_ref }} (${{ inputs.target || 'aarch64-trixie' }})"
@@ -54,17 +54,17 @@ on:
         default: aarch64-trixie
         type: choice
         options: [aarch64-trixie, amd64-trixie, amd64-resolute]
+      proof:
+        description: "Proof of a new build tool or container: every job but publish runs, the smoke tests too; the build is marked as a diagnostic and never published"
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
 concurrency:
   group: build-${{ github.event.inputs.stack }}-${{ github.event.inputs.target || 'aarch64-trixie' }}
   cancel-in-progress: false
-
-env:
-  # One digest-pinned multi-arch image index per distribution; the runner's architecture is pulled from it.
-  # debian@sha256:34cd9e9f… = debian:trixie, ubuntu@sha256:d66b366d… = ubuntu:26.04 (OCI index: linux/arm64 + linux/amd64).
-  CONTAINER_IMAGE: ${{ github.event.inputs.target == 'amd64-resolute' && 'ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db' || 'debian@sha256:34cd9e9fd437c0a095ec39cb2e73422c9f30821b0d0848ed74fd0d43bae4d958' }}
 
 jobs:
   build:
@@ -90,10 +90,12 @@ jobs:
           SMOKE_TEST: ${{ github.event.inputs.smoke_test }}
           WEB_CHANNEL: ${{ github.event.inputs.channel }}
           TARGET: ${{ github.event.inputs.target }}
+          PROOF: ${{ github.event.inputs.proof }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
           source builders/retry.sh
+          CONTAINER_IMAGE="$(source builders/target.sh; target_container)"
           retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
@@ -102,6 +104,7 @@ jobs:
             -e SMOKE_TEST \
             -e WEB_CHANNEL \
             -e TARGET \
+            -e PROOF \
             -e BUILDER_COMMIT="${{ github.sha }}" \
             -e CONTAINER_DIGEST="${CONTAINER_IMAGE}" \
             -e GITHUB_RUN_ID="${{ github.run_id }}" \
@@ -163,6 +166,7 @@ jobs:
         run: |
           set -euo pipefail
           source builders/retry.sh
+          CONTAINER_IMAGE="$(source builders/target.sh; target_container)"
           retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --rm \
             -e STACK \
@@ -197,9 +201,12 @@ jobs:
           path: out
       - name: Offline rebuild from the source companion
         if: github.event.inputs.stack == 'meshcom'
+        env:
+          TARGET: ${{ github.event.inputs.target }}
         run: |
           set -euo pipefail
           source builders/retry.sh
+          CONTAINER_IMAGE="$(source builders/target.sh; target_container)"
           retry 3 docker pull --quiet "${CONTAINER_IMAGE}"
           docker run --name srcdeps "${CONTAINER_IMAGE}" bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             gcc g++ python3 python3-venv ninja-build meson pkg-config binutils flex bison zstd curl ca-certificates \
@@ -213,10 +220,12 @@ jobs:
     needs: [build, runtime-test, source-check]
     # smoke_test=false is a DIAGNOSTIC build: it must never reach the release. publish.sh
     # additionally verifies the fragment's recorded smoke mode+result (defense in depth).
-    # A meshtastic-web build of a pinned upstream commit is a diagnostic too (publish.sh refuses it).
+    # A meshtastic-web build of a pinned upstream commit and a `proof` are diagnostics too (publish.sh refuses
+    # both by the mark in the fragment).
     if: >-
       github.event.inputs.stack != 'plumbing-check' && github.event.inputs.smoke_test != 'false'
       && !(github.event.inputs.stack == 'meshtastic-web' && github.event.inputs.source_commit != '')
+      && github.event.inputs.proof != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -245,8 +254,11 @@ jobs:
           EXPECTED_STACK: ${{ github.event.inputs.stack }}
           EXPECTED_BUILDER_COMMIT: ${{ github.sha }}
           EXPECTED_LHPC_COMMIT: ${{ github.event.inputs.lhpc_ref }}
-          EXPECTED_CONTAINER_DIGEST: ${{ env.CONTAINER_IMAGE }}
           EXPECTED_TARGET: ${{ github.event.inputs.target }}
           SOURCE_COMMIT: ${{ github.event.inputs.source_commit }}
           EXPECTED_CHANNEL: ${{ github.event.inputs.channel }}
-        run: bash builders/publish.sh out
+        run: |
+          set -euo pipefail
+          EXPECTED_CONTAINER_DIGEST="$(TARGET="$EXPECTED_TARGET"; source builders/target.sh; target_container)"
+          export EXPECTED_CONTAINER_DIGEST
+          bash builders/publish.sh out

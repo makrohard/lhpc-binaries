@@ -1,0 +1,101 @@
+"""build.yml's input `proof` runs every job of a build but never publishes: two locks, each alone. And the jobs start
+the container that builders/containers.env pins for the target (that file moves by a commit, without a workflow file)."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD_YML = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+STACKS = ("daemon", "meshtastic", "meshcom", "meshtastic-web")
+
+
+# ---- lock 1: the publish job does not run ----
+
+def _publishes(**inputs):
+    """The publish job's `if:`, evaluated: its operators are the same in Python but for their names."""
+    cond = re.search(r"^  publish:\n.*?^    if: >-\n(.*?)^    \S", BUILD_YML, re.S | re.M).group(1)
+    for github, python in (("&&", " and "), ("!(", "not ("), ("github.event.inputs.", "inputs.")):
+        cond = cond.replace(github, python)
+    given = {"source_commit": "", "smoke_test": "true", "proof": "false", **inputs}
+    return eval(" ".join(cond.split()), {"inputs": type("Inputs", (), given)})      # noqa: S307
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_a_proof_never_reaches_the_publish_job(stack):
+    assert _publishes(stack=stack) and not _publishes(stack=stack, proof="true")
+
+
+# ---- lock 2: the mark in the fragment, whatever the workflow does ----
+
+@pytest.mark.requires_zstd
+@pytest.mark.parametrize("proof, refusal", [
+    ("true", "the fragment is a diagnostic build"), ("false", "EXPECTED_LHPC_COMMIT is not a 40-hex sha")])
+def test_publish_sh_refuses_the_daemon_of_a_proof_by_its_mark(tmp_path, proof, refusal):
+    """The fragment is the one lib-build.sh writes; without `proof` publish.sh goes on to its next check."""
+    for d in ("out", "stage", "lhpc/core"):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "stage" / "f").write_text("x")
+    (tmp_path / "lhpc" / "core" / "manifest.py").write_text(textwrap.dedent("""\
+        from types import SimpleNamespace as N
+        def load_manifest():
+            return [N(id="daemon", components=[N(id="loraham-daemon", source=N(pin_commit="a" * 40))])]
+        """))
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path), "BUILDERS_DIR": str(ROOT / "builders"),
+           "PY": "python3", "DIST": str(tmp_path / "out"), "LHPC_COMMIT": "c" * 40, "TARGET": "aarch64-trixie",
+           "TARGET_OS": "trixie", "PROOF": proof}
+    packed = subprocess.run(["bash", "-euo", "pipefail", "-c", f"source '{ROOT}/builders/lib-build.sh'; "
+                             f"pack_and_fragment daemon '{tmp_path}/stage' {'a' * 40} mandatory passed libc6"],
+                            env=env, capture_output=True, text=True, timeout=60)
+    assert packed.returncode == 0, packed.stderr
+    frag = json.loads((tmp_path / "out" / "daemon.frag.json").read_text())
+    assert frag.get("diagnostic") is (True if proof == "true" else None) and frag["extract_to"] == "runtime-root"
+    published = subprocess.run(["bash", str(ROOT / "builders" / "publish.sh"), str(tmp_path / "out")], env={
+        "PATH": os.environ["PATH"], "GITHUB_REPOSITORY": "o/r", "EXPECTED_STACK": "daemon",
+        "EXPECTED_BUILDER_COMMIT": "b" * 40, "EXPECTED_LHPC_COMMIT": "not-a-sha", "EXPECTED_CONTAINER_DIGEST": "d"},
+        capture_output=True, text=True, timeout=60)
+    assert published.returncode == 4 and refusal in published.stderr
+
+
+# ---- the container ----
+
+def _step(name):
+    """(the variables that one step of build.yml gives the dispatched target to, its `run:` block)."""
+    head, body = re.search(r"^      - name: " + re.escape(name) + r"(.*?)^        run: \|\n(.*?)(?=^ {0,8}\S|\Z)",
+                           BUILD_YML, re.S | re.M).groups()
+    return (re.findall(r"^          (\w+): \$\{\{ github\.event\.inputs\.target \}\}$", head, re.M),
+            re.sub(r"\$\{\{.*?\}\}", "x", textwrap.dedent(body)))
+
+
+@pytest.mark.parametrize("target, os_", [("aarch64-trixie", "trixie"), ("amd64-trixie", "trixie"),
+                                         ("amd64-resolute", "resolute")])
+@pytest.mark.parametrize("step", ["Build in the target's container", "Clean-runtime test",
+                                  "Offline rebuild from the source companion", "Validate + publish"])
+def test_every_job_takes_its_targets_container_from_containers_env(tmp_path, step, target, os_):
+    """Each step's own script runs, with a `docker` and a publish.sh that only say what they were given."""
+    shutil.copytree(ROOT / "builders", tmp_path / "builders")
+    pins = {"trixie": "debian@sha256:" + "1" * 64, "resolute": "ubuntu@sha256:" + "2" * 64}
+    (tmp_path / "builders" / "containers.env").write_text("".join(f"{k}={v}\n" for k, v in pins.items()))
+    (tmp_path / "builders" / "publish.sh").write_text('echo "publish $EXPECTED_CONTAINER_DIGEST" >> "$LOG"\n')
+    (tmp_path / "docker").write_text('#!/bin/sh\necho "$@" >> "$LOG"\n')
+    (tmp_path / "docker").chmod(0o755)
+    told, script = _step(step)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "RUNNER_TEMP": str(tmp_path),
+           **dict.fromkeys(told, target)}
+    r = subprocess.run(["bash", "-c", script], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    said = (tmp_path / "log").read_text()
+    assert r.returncode == 0 and set(re.findall(r"\w+@sha256:\d+", said)) == {pins[os_]}, r.stderr + said
+
+
+def test_containers_env_pins_a_container_for_every_target_and_build_yml_pins_none():
+    assert "@sha256:" not in BUILD_YML
+    targets = re.search(r"^      target:.*?options: \[(.*?)\]", BUILD_YML, re.S | re.M).group(1).split(", ")
+    for target in targets:
+        r = subprocess.run(["bash", "-c", f"source '{ROOT}/builders/target.sh'; target_container"],
+                           env={"PATH": os.environ["PATH"], "TARGET": target}, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr

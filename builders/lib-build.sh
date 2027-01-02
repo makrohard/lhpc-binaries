@@ -106,6 +106,10 @@ PY
 )"
   local deps_json
   deps_json="$(printf '%s\n' "$@" | sed '/^$/d' | sed 's/.*/"&"/' | paste -sd, -)"
+  # A `proof` build (an input of build.yml) is a diagnostic: publish.sh refuses the mark.
+  local mark=""
+  [ "${PROOF:-}" != true ] || mark=',
+  "diagnostic": true'
   cat > "$DIST/${stack}.frag.json" <<EOF
 {
   "stack": "${stack}",
@@ -121,7 +125,7 @@ PY
   "container_digest": "${CONTAINER_DIGEST:-unknown}",
   "runtime_deps": [${deps_json}],
   "smoke": {"mode": "${smoke_mode}", "result": "${smoke_result}"},
-  "extract_to": "runtime-root"
+  "extract_to": "runtime-root"${mark}
 }
 EOF
   echo "== fragment =="; cat "$DIST/${stack}.frag.json"

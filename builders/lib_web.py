@@ -67,7 +67,7 @@ def main_bundle(index_html):
 
 def web_fragment(env, size):
     """The meshtastic-web build fragment (an index entry minus its url) from the builder's env.
-    A pinned build (SOURCE_COMMIT set) is a diagnostic: it carries `diagnostic`, which publish.sh
+    A pinned build (SOURCE_COMMIT set) and a `proof` build are diagnostics: they carry `diagnostic`, which publish.sh
     refuses and the index validator does not allow, so a published entry never has it."""
     frag = {
         "stack": "meshtastic-web", "filename": env["FNAME"], "sha256": env["SHA"],
@@ -80,6 +80,6 @@ def web_fragment(env, size):
         "smoke": {"mode": "mandatory", "result": "passed"}, "extract_to": "runtime-root",
         "channel": env["CHANNEL"], "web_version": env["WEB_VERSION"],
     }
-    if env.get("SOURCE_COMMIT"):
+    if env.get("SOURCE_COMMIT") or env.get("PROOF") == "true":
         frag["diagnostic"] = True
     return frag

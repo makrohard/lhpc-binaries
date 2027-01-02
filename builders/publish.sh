@@ -39,9 +39,10 @@ EXPECTED_CONTAINER_DIGEST="${EXPECTED_CONTAINER_DIGEST:?}"
 # The dispatched build target (unset: the Pi's).
 EXPECTED_TARGET="${EXPECTED_TARGET:-aarch64-trixie}"
 SOURCE_COMMIT="${SOURCE_COMMIT:-}"
-# A meshtastic-web build of a pinned upstream commit is a diagnostic: never published (refused before
-# anything is fetched; the workflow does not even run this job for it). Either sign refuses it: the
-# dispatched source_commit, or the fragment's own "diagnostic" marker (whatever the env carries).
+# A meshtastic-web build of a pinned upstream commit and a `proof` build of any stack are diagnostics: never
+# published (refused before anything is fetched; the workflow does not even run this job for them). Either sign
+# refuses: the web client's dispatched source_commit, or the fragment's own "diagnostic" marker (whatever the
+# env carries).
 [ "$EXPECTED_STACK" != meshtastic-web ] || [ -z "$SOURCE_COMMIT" ] \
   || { echo "FAIL: meshtastic-web takes no source_commit (a pinned build is a diagnostic)" >&2; exit 4; }
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(4 if not isinstance(d, dict) or "diagnostic" in d else 0)' "$FRAG" \

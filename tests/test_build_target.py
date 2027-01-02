@@ -35,6 +35,22 @@ def test_an_unknown_target_is_refused(tmp_path):
     assert r.returncode == 4 and "unknown target 'x86_64-trixie'" in r.stderr and "reached" not in r.stdout
 
 
+@pytest.mark.parametrize("pins, image", [
+    ("trixie=debian@sha256:{d}\nresolute=ubuntu@sha256:{u}\n", "ubuntu@sha256:{u}"),
+    ("trixie=debian@sha256:{d}\n", ""),                                                # no line for it
+    ("resolute=ubuntu@sha256:{u}\nresolute=ubuntu@sha256:{d}\n", ""),                  # two
+    ("resolute=ubuntu:26.04\n", ""), ("resolute=ubuntu@sha256:{u}0\n", ""),            # not pinned by digest
+    ("#resolute=ubuntu@sha256:{u}\n", ""),
+], ids=["pinned", "missing", "twice", "a-tag", "too-long", "commented"])
+def test_a_target_has_exactly_one_digest_pinned_container(tmp_path, pins, image):
+    digests = {"d": "d" * 64, "u": "e" * 64}
+    (tmp_path / "containers.env").write_text("# a comment\n" + pins.format(**digests))
+    (tmp_path / "target.sh").write_text(TARGET_SH.read_text())
+    r = _sh(tmp_path, "amd64-resolute", f'source "{tmp_path}/target.sh"; target_container')
+    assert r.stdout.strip() == image.format(**digests)
+    assert r.returncode == (0 if image else 4) and bool(r.stderr) == (not image), r.stderr
+
+
 def test_the_container_must_be_the_target(tmp_path):
     ok = _sh(tmp_path, "amd64-resolute", "target_check", machine="x86_64", codename="resolute")
     assert ok.returncode == 0 and ok.stdout.strip() == "target: amd64-resolute (x86_64, resolute)", ok.stderr

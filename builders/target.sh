@@ -29,6 +29,16 @@ target_check() {
   echo "target: $TARGET ($machine, $codename)"
 }
 
+# Prints the digest-pinned image of this target's userland (containers.env). The workflow's jobs start their
+# container with it; anything but one pin for the codename is a failure, never a default.
+target_container() {
+  local image
+  image="$(sed -n "s/^${TARGET_OS}=//p" "${BASH_SOURCE[0]%/*}/containers.env")"
+  [[ "$image" =~ ^[a-z]+@sha256:[0-9a-f]{64}$ ]] \
+    || { echo "FAIL: containers.env has no single digest-pinned image for $TARGET_OS" >&2; return 4; }
+  echo "$image"
+}
+
 # The stacks a target builds: every target builds every stack, except the Meshtastic web client. It is a browser client
 # with no machine code, so it is built once, on the Pi target, and a PC installs that same build.
 target_stack_check() {

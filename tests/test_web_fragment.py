@@ -1,8 +1,10 @@
-"""The builder's own fragment (lib_web.web_fragment, what meshtastic-web.sh writes): a pinned build
+"""The builder's own fragment (lib_web.web_fragment, what meshtastic-web.sh writes): a pinned or `proof` build
 carries exactly `"diagnostic": true`; an unpinned one has no such key and stays a valid index entry,
 while the marked one is refused by the index validator too."""
 import os
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "builders"))
 
@@ -21,15 +23,16 @@ def _entry(frag):
     return e
 
 
-def test_a_pinned_build_carries_exactly_the_diagnostic_marker():
-    frag = web_fragment({**ENV, "SOURCE_COMMIT": "b" * 40}, 123)
+@pytest.mark.parametrize("why", [{"SOURCE_COMMIT": "b" * 40}, {"PROOF": "true"}], ids=["pinned", "proof"])
+def test_a_pinned_or_proof_build_carries_exactly_the_diagnostic_marker(why):
+    frag = web_fragment({**ENV, **why}, 123)
     assert frag["diagnostic"] is True
     assert set(frag) - set(web_fragment(ENV, 123)) == {"diagnostic"}
     assert validate_entry("meshtastic-web", _entry(frag))                 # an error: never an index entry
 
 
 def test_an_unpinned_build_has_no_marker_and_stays_a_valid_entry():
-    for env in (ENV, {**ENV, "SOURCE_COMMIT": ""}):
+    for env in (ENV, {**ENV, "SOURCE_COMMIT": "", "PROOF": "false"}):
         frag = web_fragment(env, 123)
         assert "diagnostic" not in frag
         assert validate_entry("meshtastic-web", _entry(frag)) == ""      # valid
